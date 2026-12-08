@@ -702,8 +702,14 @@
   }
 
   function drainScoutPeekQueue() {
-    if (!canCloud()||triagePaused) {syncWatchlistUi();return;}
-    while (scoutPeekCount() < SCOUT_PEEK_MAX && scoutPeekQueue.length) {
+    if(triageJob&&triageJob.owner&&triageJob.owner!==smartQueueKey()){scoutPeekQueue=[];triageJob=null;triagePaused=false;clearTimeout(smartQueueTimer);clearTimeout(triagePauseTimer);return;}
+    smartQueueSave();
+    if(!canCloud()||triagePaused||document.hidden){syncWatchlistUi();return;}
+    clearTimeout(smartQueueTimer);
+    if(!scoutPeekCount()&&scoutPeekQueue.length){
+      var wait=Math.max(0,smartNextRequest-Date.now());
+      if(wait){smartQueueTimer=setTimeout(drainScoutPeekQueue,wait);syncWatchlistUi();return;}
+      smartNextRequest=Date.now()+smartRequestGap;
       startScoutPeek(scoutPeekQueue.shift());
     }
     syncWatchlistUi();
@@ -1091,6 +1097,7 @@
   }
 
   function syncWatchlistUi() {
+    smartQueueSave();
     if(page==='scout')triageUpdate();
     var coinStatusEl=document.getElementById('coin-sync-status');if(coinStatusEl)coinStatusEl.textContent=coinSyncStatus||'Coins: waiting for sync';
     var root=document.getElementById('watchlist-root');if(!root)return;
@@ -14345,6 +14352,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       var c=triageFocusCounts();
       out+=group('Filter',[['all','All',c.all],['quality','Needs attention',c.quality],['ready','Research ready',c.ready],['gates','Can buy now',c.gates],['starred','★ Starred',c.starred],['locked','Locked',c.locked]].map(function(o){
         return item('triage-filter','data-filter',o[0],o[1],o[2],triageFilter===o[0]);}));
+      out+='<div class="triage-focus-popgroup"><span>Refresh</span><button type="button" role="menuitem" class="triage-focus-popitem" data-action="triage-all">Refresh stale saved coins</button><button type="button" role="menuitem" class="triage-focus-popitem" data-action="triage-force">Force refresh all saved</button><button type="button" role="menuitem" class="triage-focus-popitem" data-action="triage-priority">Priority ordering: '+(state.settings.smartRefreshPriority===false?'off':'on')+'</button></div>';
       out+='<div class="triage-focus-popgroup"><span>Row density</span><button type="button" role="menuitem" class="triage-focus-popitem" data-action="triage-row-density"><span>'+(state.settings.scoutRowDensity==='ultra'?'Use Compact · show indicators':'Use Ultra compact · expand for indicators')+'</span></button></div>';
       out+=group('Sort',[['priority','Review priority'],['green','Closest to green'],['az','Symbol A–Z'],['change','24h change']].map(function(o){
         return item('triage-focus-sort','data-sort',o[0],o[1],null,triageSort===o[0]);}));
@@ -14759,6 +14767,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   }
   function triageUpdate(record){
     if(page!=='scout'||!document.getElementById('triage-rows'))return;
+    smartQueueLoad();
     triageCache=libraryPairs().map(function(p){return triageSnapshot(p,record!==false);});var rows=triageMatches(triageCache),el=document.getElementById('triage-rows');triageScroll=el.dataset.ready?el.scrollTop:triageScroll;el.dataset.ready='1';
     var active=document.activeElement,focusTicker=el.contains(active)&&active.getAttribute('data-ticker');
     document.getElementById('triage-count-review').textContent=triageCache.filter(function(r){return r.review;}).length;document.getElementById('triage-count-all').textContent=triageCache.length;document.getElementById('triage-count-quality').textContent=triageCache.filter(function(r){return !r.context.ready;}).length;document.getElementById('triage-count-draft').textContent=triageCache.filter(function(r){return r.mismatch;}).length;
@@ -14865,6 +14874,46 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   },true);
 
   var triageJob=null,triagePaused=false,triagePauseUntil=0,triagePauseTimer=null;
+  /* SMART-REFRESH-1 · account-scoped metadata only, no background-completion promise. */
+  var smartQueueTimer=null,smartNextRequest=0,smartRequestGap=1500,smartLoadedOwner='',smartSavedAvailable=false;
+  function smartQueueKey(){
+    var owner=window.CJ_BACKEND==='supabase'?localStorage.getItem('crypto-journal-dev-active-user-v1'): 'local-app';
+    return owner?'cj-smart-refresh-v1:'+owner:'';
+  }
+  function smartQueueSave(){
+    try{var key=smartQueueKey();if(!key||!triageJob||triageJob.owner!==key)return;
+      localStorage.setItem(key,JSON.stringify({version:1,savedAt:Date.now(),job:triageJob,queue:scoutPeekQueue,pauseUntil:triagePauseUntil,gap:smartRequestGap,retryCounts:scoutPeekRetryCounts}));
+    }catch(e){}
+  }
+  function smartQueueLoad(){
+    try{var key=smartQueueKey();if(triageJob&&triageJob.owner&&triageJob.owner!==key){triageJob=null;scoutPeekQueue=[];triagePaused=false;}if(!key||key===smartLoadedOwner||triageJob)return;smartLoadedOwner=key;
+      var x=JSON.parse(localStorage.getItem(key)||'null');if(!x||x.version!==1||!x.job||x.job.owner!==key||!x.job.items||Date.now()-x.savedAt>7*86400000)return;
+      var items={};Object.keys(x.job.items).forEach(function(t){if(state.settings.coinLibrary.indexOf(t)>=0&&['queued','retrying','active','done','failed','cancelled'].indexOf(x.job.items[t])>=0)items[t]=x.job.items[t];});
+      triageJob=Object.assign({},x.job,{items:items});
+      Object.keys(items).forEach(function(t){if(['active','queued','retrying'].indexOf(items[t])>=0){items[t]='cancelled';smartSavedAvailable=true;}});
+      scoutPeekRetryCounts={};Object.keys(items).forEach(function(t){scoutPeekRetryCounts[t]=Math.max(0,Math.min(4,Number(x.retryCounts&&x.retryCounts[t])||0));});smartRequestGap=Math.max(1500,Math.min(6000,Number(x.gap)||1500));triagePauseUntil=Math.min(Date.now()+120000,Number(x.pauseUntil)||0);triagePaused=triagePauseUntil>Date.now();
+    }catch(e){}
+  }
+  function smartQueueResume(){
+    if(!canCloud()||busy||scoutPeekCount()||scoutPeekQueue.length||!triageJob||triageJob.owner!==smartQueueKey())return;
+    triageJob.completedAt=null;smartSavedAvailable=false;
+    Object.keys(triageJob.items).forEach(function(t){if(triageJob.items[t]==='cancelled'&&state.settings.coinLibrary.indexOf(t)>=0){triageJob.items[t]='queued';scoutPeekQueue.push(t);}});
+    if(triagePaused)armScoutQueueResume();drainScoutPeekQueue();
+  }
+  function smartCoinNeedsRefresh(t){
+    var b=triageBook(t);return triageFreshness(b).stale||!triageContext(b).ready||!scoutRecovery.read(t).ready;
+  }
+  function smartCoinPriority(t){
+    if(t===state.settings.coinTicker)return 0;
+    if(openTrades().some(function(x){return String(x.coin||'').toUpperCase()===t;}))return 1;
+    return state.settings.watchlist.indexOf(t)>=0?2:3;
+  }
+  document.addEventListener('visibilitychange',function(){
+    smartQueueSave();if(!document.hidden){if(triagePaused){if(Date.now()>=triagePauseUntil){triagePaused=false;triagePauseUntil=0;}else armScoutQueueResume();}drainScoutPeekQueue();}
+  });
+  window.addEventListener('pagehide',smartQueueSave);
+  setInterval(function(){if(!document.hidden&&triagePaused&&page==='scout'){var h=document.getElementById('scout-refresh-progress-host');if(h)h.innerHTML=scoutRefreshProgressHtml();}},1000);
+
   function armScoutQueueResume(){
     clearTimeout(triagePauseTimer);
     var wait=Math.max(1000,triagePauseUntil-Date.now()+50);
@@ -14881,6 +14930,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     scoutPeekRetryCounts[key]=attempt+1;
     if(triageJob&&triageJob.items&&Object.prototype.hasOwnProperty.call(triageJob.items,key))triageJob.items[key]='retrying';
     if(scoutPeekQueue.indexOf(key)<0)scoutPeekQueue.unshift(key);
+    smartRequestGap=Math.min(6000,smartRequestGap*1.5);
     triagePaused=true;triagePauseUntil=Date.now()+Math.min(120000,30000*Math.pow(2,attempt));
     watchlistToast='Provider rate limit · '+key+' will retry automatically ('+(attempt+1)+'/4). The remaining queue is saved.';
     armScoutQueueResume();syncWatchlistUi();return true;
@@ -14889,7 +14939,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(!triageJob||!Object.prototype.hasOwnProperty.call(triageJob.items,ticker))return;
     if(triageJob.items[ticker]==='cancelled')return;
     if(!ok&&retryRateLimitedScout(ticker,error))return;
-    triageJob.items[ticker]=ok?'done':'failed';
+    triageJob.items[ticker]=ok?'done':'failed';smartQueueSave();
   }
   function triageJobCounts(){var c={total:0,done:0,failed:0,cancelled:0,queued:0,active:0,retrying:0};if(triageJob)Object.keys(triageJob.items).forEach(function(t){c.total++;var status=triageJob.items[t];if(c[status]!=null)c[status]++;});return c;}
   function triageProgressLabel(){var c=triageJobCounts();if(!c.total)return '';var finished=c.done+c.failed+c.cancelled,live=scoutPeekCount()+scoutPeekQueue.length;if(finished<c.total||live){return 'Refreshing coins · '+c.done+' / '+c.total+' verified'+(c.retrying?' · '+c.retrying+' retrying':'')+(c.queued?' · '+c.queued+' queued':'');}return 'Refresh complete · '+c.done+' updated'+(c.failed?' · '+c.failed+' incomplete':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'');}
@@ -14901,8 +14951,9 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(triageJob&&!running&&!triageJob.completedAt)triageJob.completedAt=new Date().toISOString();
     var stamp=triageJob&&triageJob.completedAt?new Date(triageJob.completedAt).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
     var title=running?(triagePaused?'Waiting for provider · will retry automatically':'Refreshing · '+settled+' of '+total+' finished'):(c.cancelled?'Refresh stopped':c.failed?'Refresh finished with failures':'Refresh complete');
-    var detail=running?c.done+' verified · '+scoutPeekCount()+' active · '+scoutPeekQueue.length+' queued':c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'');
-    return '<div class="scout-refresh-progress '+(running?'running':c.failed||c.cancelled?'warning':'complete')+'"><div class="srp-top"><strong>'+esc(title)+'</strong>'+(running?'<button type="button" data-action="triage-cancel">Stop queue</button>':c.failed?'<button type="button" data-action="triage-retry">Retry failed</button>':'')+'</div><div class="srp-detail">'+esc(detail)+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(running?'<progress max="'+total+'" value="'+settled+'" aria-label="Coins finished"></progress>':'')+(running?'<small>Stopping removes queued coins; active requests may still finish.</small>':'')+'</div>';
+    var detail=running?c.done+' verified · '+scoutPeekCount()+' active · '+scoutPeekQueue.length+' queued':c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'')+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'');
+    var retryText=triagePaused?'Retry in '+Math.max(0,Math.ceil((triagePauseUntil-Date.now())/1000))+'s · at '+new Date(triagePauseUntil).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):document.hidden?'Phone-side refresh may pause while hidden':'';
+    return '<div class="scout-refresh-progress '+(running?'running':c.failed||c.cancelled?'warning':'complete')+'"><div class="srp-top"><strong>'+esc(title)+'</strong>'+(running?'<button type="button" data-action="triage-cancel">Stop queue</button>':c.failed?'<button type="button" data-action="triage-retry">Retry failed</button>':'')+'</div><div class="srp-detail">'+esc(detail)+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+(c.cancelled&&!running?'<button type="button" data-action="triage-smart-resume">Resume remaining</button>':'')+(running?'<progress max="'+total+'" value="'+settled+'" aria-label="Coins finished"></progress>':'')+(running?'<small>Stopping removes queued coins; active requests may still finish.</small>':'')+'</div>';
   }
   function scoutCoinRefreshState(r){
     var t=r.pair.ticker,st=triageJob&&triageJob.items[t],text='';
@@ -14917,11 +14968,15 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
 
   function triageStart(mode,ticker){
     if(!canCloud()||busy||scoutPeekCount()||scoutPeekQueue.length)return;
-    var list=mode==='all'||mode==='watch'?libraryPairs().map(function(p){return p.ticker;}):mode==='one'?[ticker]:mode==='retry'&&triageJob?Object.keys(triageJob.items).filter(function(t){return triageJob.items[t]==='failed';}):triageMatches(triageCache).map(function(r){return r.pair.ticker;});
+    var list=mode==='force'||mode==='all'||mode==='watch'?libraryPairs().map(function(p){return p.ticker;}):mode==='one'?[ticker]:mode==='retry'&&triageJob?Object.keys(triageJob.items).filter(function(t){return triageJob.items[t]==='failed';}):triageMatches(triageCache).map(function(r){return r.pair.ticker;});
     list=list.filter(function(t,i){return list.indexOf(t)===i&&state.settings.coinLibrary.indexOf(t)>=0;});
-    if(!list.length)return;
+    var before=list.length;
+    if(['one','retry','force'].indexOf(mode)<0)list=list.filter(smartCoinNeedsRefresh);
+    if(state.settings.smartRefreshPriority!==false)list.sort(function(a,b){return smartCoinPriority(a)-smartCoinPriority(b);});
+    var skipped=before-list.length;
+    if(!list.length){triageJob={owner:smartQueueKey(),startedAt:new Date().toISOString(),items:{},skipped:skipped};smartQueueSave();watchlistToast='No stale coins in this selection · '+skipped+' current coins skipped.';triageUpdate(false);return;}
     if(list.length>10&&mode!=='watch'&&!window.confirm('Refresh '+list.length+' saved coins? Each coin can make several provider requests. The queue continues automatically with verified retries if the provider slows down. Continue?'))return;
-    triageBatch=list.slice();triageJob={startedAt:new Date().toISOString(),items:{},retries:{}};scoutPeekRetryCounts={};triagePaused=false;triagePauseUntil=0;clearTimeout(triagePauseTimer);
+    triageBatch=list.slice();triageJob={startedAt:new Date().toISOString(),owner:smartQueueKey(),skipped:skipped,items:{},retries:{}};scoutPeekRetryCounts={};triagePaused=false;triagePauseUntil=0;clearTimeout(triagePauseTimer);
     list.forEach(function(t){triageJob.items[t]='queued';ensureCoinBook(t);scoutPeekQueue.push(t);});
     watchlistToast='Refreshing selected snapshot: '+list.length+' coins. Filters do not change this queued list.';drainScoutPeekQueue();triageUpdate(false);
   }
@@ -15153,6 +15208,9 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     else if(a==='triage-lock'){writeScoutLock(t,true,b.getAttribute('data-reason')||'Manual Scout lock');watchlistToast=t+' locked in Scout · Sizer handoff guarded. Research remains available.';save();triageSelected=t;triageUpdate(false);}
     else if(a==='triage-unlock'){if(!window.confirm('Unlock '+t+' for the Sizer handoff? This changes Scout protection only; it does not alter Journal history.'))return;writeScoutLock(t,false,'Unlocked in Scout');watchlistToast=t+' unlocked for deliberate Sizer review.';save();triageSelected=t;triageUpdate(false);}
     else if(a==='triage-open'){var targetPage=b.getAttribute('data-page-target')||'sizer',targetTicker=b.getAttribute('data-ticker')||t;if(targetTicker&&targetPage==='sizer'&&scoutLockFor(targetTicker)){watchlistToast=targetTicker+' is manually locked in Scout. Review the lock or unlock it deliberately before Sizer.';triageSelected=targetTicker;triageInspect(targetTicker);return;}if(triageFocusMode)triageFocusClose();if(targetTicker){if(targetPage==='sizer')scoutOpenInSizer(targetTicker);else applyPair(targetTicker);}page=targetPage;triageClose();render();}
+    else if(a==='triage-priority'){state.settings.smartRefreshPriority=state.settings.smartRefreshPriority===false;save();triagePagePopClose();}
+    else if(a==='triage-smart-resume')smartQueueResume();
+    else if(a==='triage-force')triageStart('force');
     else if(a==='triage-refresh')triageStart('filtered');
     else if(a==='triage-all')triageStart('all');
     else if(a==='triage-retry')triageStart('retry');
@@ -17052,7 +17110,7 @@ function triageUnfoldHtml(r, o){
             '<div class="su-top">'+(triageEdit?removeAction:'')+'<button type="button" class="su-toggle" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'" aria-label="'+(whyOpen?'Collapse ':'Expand ')+ticker+' details"><span class="uc-coin">'+ticker+'</span><span class="uc-price">'+esc(px)+'</span><span class="uc-chg '+chgCls+'">'+esc(change)+'</span><span class="su-caret" aria-hidden="true">'+(whyOpen?'−':'⌄')+'</span></button><button type="button" class="verdict '+vc+' su-verdict" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+esc(vw)+'</button></div>'+
             '<button type="button" class="su-reason su-reason-button" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+esc(g.why||'Not evaluated')+'</button>'+
             '<div class="su-badges">'+rowBadges+'</div>'+scoutRecovery.html(r)+
-            '<div class="su-status">'+scoutCoinRefreshState(r)+(locked?'<span class="su-lock" title="'+esc(lock.reason||'Locked')+'">· Locked</span>':'')+'<span class="su-age">'+esc(/refresh pending/i.test(freshShort)?'Freshness unavailable':freshShort)+'</span></div>'+
+            '<div class="su-status">'+scoutCoinRefreshState(r)+(locked?'<span class="su-lock" title="'+esc(lock.reason||'Locked')+'">· Locked</span>':'')+'<span class="su-age">'+esc((function(){var age=Date.now()-Date.parse(r.book.market.lastFetchedAt);return !isFinite(age)||age<0?'Data age unavailable':(age>=STALE_MS?'Data stale ':'Data ')+ageLabel(age);})())+'</span></div>'+
             rowContext+(triageExpanded===c.ticker?triageRowDetailHtml(r):'')+(isResearchMode()?pfExitButtonHtml(r):'')+'</article>';
         }
         return open+
@@ -17257,6 +17315,7 @@ function triageUnfoldHtml(r, o){
   }
   function triageUpdate(record){
     if(page!=='scout'||!document.getElementById('triage-rows'))return;
+    smartQueueLoad();
     triageCache=libraryPairs().map(function(p){return triageSnapshot(p,record!==false);});
     var rows=unifiedScoutMatches(triageCache),findRows=(unifiedScoutScope==='find'||String(triageQuery||'').trim())?unifiedScoutFindPairs():[],el=document.getElementById('triage-rows'),oldScroll=el.scrollTop;
     document.getElementById('triage-count-review').textContent=state.settings.watchlist.length;document.getElementById('triage-count-all').textContent=triageCache.length;document.getElementById('triage-count-quality').textContent=triageCache.filter(function(r){return !r.context.ready;}).length;document.getElementById('triage-count-ready').textContent=triageCache.filter(function(r){return r.context.ready&&!r.mismatch;}).length;document.getElementById('triage-count-draft').textContent=triageCache.filter(function(r){return r.mismatch;}).length;
@@ -17267,7 +17326,7 @@ function triageUnfoldHtml(r, o){
     var toastEl=document.getElementById('triage-toast');
     if(toastEl){toastEl.textContent=watchlistToast||'';}
     var toastRow=document.getElementById('triage-toast-row');
-    if(toastRow)toastRow.hidden=!watchlistToast&&!triageRemoved;
+    if(toastRow)toastRow.hidden=(!watchlistToast&&!triageRemoved)||!!(triageJobCounts().total&&!triageRemoved);
     scoutToastAutoHide();
     var undoBtn=document.getElementById('triage-undo-remove');
     if(undoBtn)undoBtn.hidden=!triageRemoved;
@@ -17282,7 +17341,7 @@ function triageUnfoldHtml(r, o){
     if(combinedSummary){var readyCount=triageCache.filter(function(r){return r.context.ready&&!r.mismatch&&!scoutLockFor(r.pair.ticker);}).length,attentionCount=triageCache.filter(function(r){return !r.context.ready||r.mismatch||!!scoutLockFor(r.pair.ticker);}).length,progress=triageProgressLabel()||(scoutPeekCount()+scoutPeekQueue.length?'Refreshing coins · '+scoutPeekCount()+' active · '+scoutPeekQueue.length+' queued':'');combinedSummary.textContent=progress||((unifiedScoutScope==='find'?findRows.length:rows.length)+' shown · '+readyCount+' research ready · '+attentionCount+' need attention');}
     var scanStatus=document.getElementById('triage-scan-status');if(scanStatus)scanStatus.textContent=triageQueueText();
     var locked=!canCloud()||busy||!!(scoutPeekCount()+scoutPeekQueue.length),counts=triageJobCounts(),refresh=document.getElementById('triage-refresh'),all=document.getElementById('triage-all'),retry=document.getElementById('triage-retry'),resume=document.getElementById('triage-resume'),cancel=document.getElementById('triage-cancel');
-    [refresh,all,retry,resume,cancel].forEach(function(b){if(b)b.hidden=unifiedScoutScope==='find'&&(b!==cancel);});if(refresh){refresh.disabled=locked||!rows.length;if(refresh.dataset.minimalHeader){refresh.textContent='↻';refresh.setAttribute('aria-label',(locked?'Refresh unavailable or running':'Refresh visible coins')+' · '+rows.length);refresh.title=(unifiedScoutScope==='all'&&triageFilter==='all'?'Refresh all':'Refresh visible')+' · '+rows.length;}else refresh.textContent=(scoutPhoneLayout()?(unifiedScoutScope==='all'&&triageFilter==='all'?'Refresh all · ':'Refresh visible · '):'Refresh filtered · ')+rows.length;}if(all){all.disabled=locked||!triageCache.length;all.textContent='Refresh all saved · '+triageCache.length;}if(retry){retry.disabled=locked||!counts.failed;retry.textContent='Retry failed · '+counts.failed;}if(resume){resume.hidden=true;resume.disabled=true;resume.textContent='Continuing automatically';}if(cancel)cancel.disabled=!scoutPeekQueue.length;
+    [refresh,all,retry,resume,cancel].forEach(function(b){if(b)b.hidden=unifiedScoutScope==='find'&&(b!==cancel);});if(refresh){refresh.disabled=locked||!rows.length;if(refresh.dataset.minimalHeader){refresh.textContent='↻';refresh.setAttribute('aria-label',(locked?'Refresh unavailable or running':'Refresh visible coins')+' · '+rows.length);refresh.title=(unifiedScoutScope==='all'&&triageFilter==='all'?'Refresh stale saved coins':'Refresh stale visible coins')+' · '+rows.length;}else refresh.textContent=(scoutPhoneLayout()?(unifiedScoutScope==='all'&&triageFilter==='all'?'Refresh all · ':'Refresh visible · '):'Refresh filtered · ')+rows.length;}if(all){all.disabled=locked||!triageCache.length;all.textContent='Refresh all saved · '+triageCache.length;}if(retry){retry.disabled=locked||!counts.failed;retry.textContent='Retry failed · '+counts.failed;}if(resume){resume.hidden=true;resume.disabled=true;resume.textContent='Continuing automatically';}if(cancel)cancel.disabled=!scoutPeekQueue.length;
     /* the compact page had no Retry or Cancel at all: they only ever existed in the wide
        scanbar, so a failed refresh on a phone could not be retried or stopped */
     if(scoutPhoneLayout()){if(retry)retry.hidden=unifiedScoutScope==='find'||!counts.failed||locked;if(cancel)cancel.hidden=!(scoutPeekCount()+scoutPeekQueue.length);}
