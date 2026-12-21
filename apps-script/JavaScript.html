@@ -6620,7 +6620,16 @@
      that need attention go. The groups themselves and their order within a status do not
      change, and tapping any tile still opens the same checks. */
   function cdStrip(f){var cues=cdCues(f),groups=[['Ticket',['Ticket','R:R','Reach']],['Timing',['Tide','Hour','Spot','RSI','Tape']],['Account',['In','Day']],['Plan / data',['Fetch','ATR','Plan','Source']]];var tiles=groups.map(function(g){var rows=cues.filter(function(c){return g[1].indexOf(c.id)>=0;}),status=cdStatus(rows),first=rows.filter(function(c){return c.status===status;})[0]||rows[0];return {status:status,html:'<button type="button" class="cd-'+status+'" data-action="cd-deck" data-cue="'+first.id+'"><span>● '+cdStatusWord(status)+'</span><b>'+g[0]+'</b></button>'};});tiles.sort(function(a,b){return cdSev(a.status)-cdSev(b.status);});return '<div class="cd-strip" aria-label="Cue groups">'+tiles.map(function(t){return t.html;}).join('')+'</div>'+(lrSeen('hint')?'':'<p class="cd-small">Tap a group to inspect the checks. A proposed plan is not buying approval.</p>');}
-  function cdDecision(f){var master=cdMaster(f),tone=master==='BUY'?'pass':(master==='SELL'||master==='NO-GO')?'block':'wait',reason=cdDecisionReason(f,master),sub=cdDecisionSubline(f,master),need=cdDecisionNeed(f,master);return '<section class="cd-decision"><b class="cd-verdict cd-'+tone+'">'+esc(master)+'</b><div><strong>'+esc(reason)+'</strong><small>'+esc(sub)+'</small>'+(need?'<div class="cd-need-line">'+need+'</div>':'')+'</div><button type="button" class="text-link" data-action="cd-why">Why? / Gates</button></section>'+cdStrip(f);}
+  /* POLISH-1 · phone-only sticky verdict + Fetch bar. Same verdict word and
+     same fetch-market handler as everywhere else; disabled mirrors busy, so
+     no second fetch path and no double-submit. CSS hides it off-phone. */
+  function polishStickyBar(master,tone){
+    return '<div class="polish-sticky-bar" aria-label="Verdict and fetch">' +
+      '<b class="cd-verdict cd-'+tone+'">'+esc(master)+'</b>' +
+      '<span class="polish-sticky-coin">'+esc(state.settings.coinTicker||'')+'</span>' +
+      '<button type="button" class="btn secondary polish-sticky-fetch" data-action="fetch-market"'+(busy?' disabled':'')+'>'+(busy?'Fetching\u2026':'Fetch')+'</button></div>';
+  }
+  function cdDecision(f){var master=cdMaster(f),tone=master==='BUY'?'pass':(master==='SELL'||master==='NO-GO')?'block':'wait',reason=cdDecisionReason(f,master),sub=cdDecisionSubline(f,master),need=cdDecisionNeed(f,master);return '<section class="cd-decision"><b class="cd-verdict cd-'+tone+'">'+esc(master)+'</b><div><strong>'+esc(reason)+'</strong><small>'+esc(sub)+'</small>'+(need?'<div class="cd-need-line">'+need+'</div>':'')+'</div><button type="button" class="text-link" data-action="cd-why">Why? / Gates</button></section>'+cdStrip(f)+polishStickyBar(master,tone);}
   /* How far a gate is from clearing, as a fraction of the distance it has to cover, so the
      nearest one can be named first: that is the one that can realistically change first. */
   function cdNeedGap(f,c){
@@ -11701,6 +11710,9 @@
 
   // Initialize after DOM insertion, not through scripts inside innerHTML.
   var marketHybridActiveIndex = 0;
+  /* POLISH-1 · Market accordion open state, session only (never synced):
+     Weekly open by default, the rest collapsed until tapped. */
+  var marketAccOpen = { 0: true };
   window.marketHybridUpdateDots = function(index) {
     document.querySelectorAll('.market-hybrid-tab').forEach(function(tab, i) { tab.classList.toggle('active', i === index); });
     document.querySelectorAll('.market-hybrid-dot').forEach(function(dot, i) { dot.classList.toggle('active', i === index); });
@@ -11714,56 +11726,39 @@
     track.style.setProperty('height', Math.ceil(track.children[index].getBoundingClientRect().height + extra) + 'px', 'important');
   };
   window.marketHybridScrollTo = function(index) {
-    var track = document.querySelector('.market-hybrid-swipe');
-    if (!track || !track.children[index]) return;
+    /* POLISH-1 · tabs now open that accordion section and bring it into view
+       instead of swiping sideways. */
     marketHybridActiveIndex = index;
-    var left = track.scrollLeft + track.children[index].getBoundingClientRect().left - track.getBoundingClientRect().left;
-    marketHybridUpdateDots(index);
-    marketHybridUpdateHeight(index);
-    track.scrollTo({left: left, behavior: 'smooth'});
+    marketAccOpen[index] = true;
+    marketHybridSyncAccordion();
+    var card = document.querySelector('.market-hybrid-card[data-index="' + index + '"]');
+    if (card && card.scrollIntoView) {
+      try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      catch (e) { try { card.scrollIntoView(); } catch (e2) {} }
+    }
+  };
+  window.marketHybridSyncAccordion = function() {
+    document.querySelectorAll('.market-hybrid-card').forEach(function(card, i) {
+      var open = !!marketAccOpen[i];
+      var head = card.querySelector('.market-hybrid-header');
+      var body = card.querySelector('.market-hybrid-body');
+      var fold = card.querySelector('.market-hybrid-fold');
+      if (head) head.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (body) { body.classList.toggle('open', open); if (open) body.removeAttribute('hidden'); else body.setAttribute('hidden', ''); }
+      if (fold) fold.classList.toggle('open', open);
+    });
+    marketHybridUpdateDots(marketHybridActiveIndex);
   };
   window.marketHybridToggle = function(index) {
-    var body = document.getElementById('market-body-' + index);
-    var fold = document.getElementById('market-fold-' + index);
-    if (body && fold) {
-      body.classList.toggle('open');
-      fold.classList.toggle('open');
-      marketHybridUpdateHeight(marketHybridActiveIndex);
-    }
+    marketAccOpen[index] = !marketAccOpen[index];
+    marketHybridActiveIndex = index;
+    marketHybridSyncAccordion();
   };
   var marketHybridObserver;
   window.marketHybridInitScrollListener = function() {
-    var track = document.querySelector('.market-hybrid-swipe');
-    if (!track || track.dataset.listenerAttached) return;
-    if (marketHybridObserver) marketHybridObserver.disconnect();
-    track.dataset.listenerAttached = 'true';
-    var index = Math.min(marketHybridActiveIndex, track.children.length - 1);
-    track.style.scrollBehavior = 'auto';
-    track.scrollLeft = track.children[index].getBoundingClientRect().left - track.getBoundingClientRect().left;
-    track.style.scrollBehavior = '';
-    marketHybridUpdateDots(index);
-    marketHybridUpdateHeight(index);
-    var timer;
-    track.addEventListener('scroll', function() {
-      clearTimeout(timer);
-      timer = setTimeout(function() {
-        if (!track.isConnected) return;
-        var left = track.getBoundingClientRect().left, nearest = 0, distance = Infinity;
-        Array.prototype.forEach.call(track.children, function(card, i) {
-          var delta = Math.abs(card.getBoundingClientRect().left - left);
-          if (delta < distance) { nearest = i; distance = delta; }
-        });
-        marketHybridActiveIndex = nearest;
-        marketHybridUpdateDots(nearest);
-        marketHybridUpdateHeight(nearest);
-      }, 150);
-    });
-    if (window.ResizeObserver) {
-      marketHybridObserver = new ResizeObserver(function() {
-        if (track.isConnected) marketHybridUpdateHeight(marketHybridActiveIndex);
-      });
-      Array.prototype.forEach.call(track.children, function(card) { marketHybridObserver.observe(card); });
-    }
+    /* POLISH-1 · accordion is vertical now; just re-apply session open state
+       after each render rebuilds the DOM. */
+    marketHybridSyncAccordion();
   };
   function renderMarket(){
     var f=cdFrame(true),t=f.t,known=f.fresh.kind!=='sample'&&!f.fresh.stale,exit=exitClimate(t,openDirection(primaryOpenTrade()||{coin:state.settings.coinTicker}));
@@ -11772,68 +11767,40 @@
     var predictionTab=(function(){try{return marketPredictionDashboardHtml(f);}catch(e){return '';}}());
     var climateTab=marketClimateHtml(f);
     
-    // Hybrid layout: tabs + horizontal swipe
-    var hybridHtml = '<div class="market-hybrid-layout">';
-    
-    // Tab navigation
+    // POLISH-1 · accordion sections (was tabs + horizontal swipe, all open).
+    // First section open by default; headers are native buttons with a
+    // summary value, so a collapsed section still tells you its headline.
+    var weeklySummary = (Number(state.market.prevWeekHigh) > 0 && Number(state.market.prevWeekLow) > 0 && Number(state.market.price) > 0)
+      ? (Number(state.market.price) < (Number(state.market.prevWeekHigh) + Number(state.market.prevWeekLow)) / 2 ? 'Bearish bias' : 'Bullish bias')
+      : 'Bias unavailable';
+    var derivSummary = /Positioning unavailable/.test(derivTab) ? 'Unavailable' : 'Funding · open interest';
+    var predSummary = /Fresh quote required/.test(predictionTab) ? 'Fresh quote needed' : 'Evidence first';
+    var climateSummary = f.fresh && f.fresh.kind === 'sample' ? 'Sample data' : (f.fresh && f.fresh.stale ? 'Stale data' : 'Hourly structure');
+    var accSections = [
+      { tab: 'Weekly', title: '\u{1F4CA} Weekly Structure', summary: weeklySummary, body: weeklyTab },
+      { tab: 'Derivatives', title: '\u{1F4CA} Derivatives & Sentiment', summary: derivSummary, body: derivTab },
+      { tab: 'Prediction', title: '\u{1F52E} Prediction Dashboard', summary: predSummary, body: predictionTab },
+      { tab: 'Climate', title: '\u{1F324}\uFE0F Coin Climate', summary: climateSummary, body: climateTab }
+    ];
+    var hybridHtml = '<div class="market-hybrid-layout market-accordion">';
     hybridHtml += '<div class="market-hybrid-tabs">';
-    hybridHtml += '<button class="market-hybrid-tab active" data-target="market-weekly" onclick="marketHybridScrollTo(0)">📊 Weekly</button>';
-    hybridHtml += '<button class="market-hybrid-tab" data-target="market-derivs" onclick="marketHybridScrollTo(1)">📊 Derivatives</button>';
-    hybridHtml += '<button class="market-hybrid-tab" data-target="market-prediction" onclick="marketHybridScrollTo(2)">🔮 Prediction</button>';
-    hybridHtml += '<button class="market-hybrid-tab" data-target="market-climate" onclick="marketHybridScrollTo(3)">🌤️ Climate</button>';
-    hybridHtml += '</div>';
-    
-    // Horizontal swipe container
-    hybridHtml += '<div class="market-hybrid-swipe">';
-    
-    // Card 1: Weekly Structure
-    hybridHtml += '<div class="market-hybrid-card" data-index="0">';
-    hybridHtml += '<div class="market-hybrid-header" onclick="marketHybridToggle(0)">';
-    hybridHtml += '<span class="market-hybrid-title">📊 Weekly Structure</span>';
-    hybridHtml += '<span class="market-hybrid-fold" id="market-fold-0">▼</span>';
-    hybridHtml += '</div>';
-    hybridHtml += '<div class="market-hybrid-body open" id="market-body-0">'+weeklyTab+'</div>';
-    hybridHtml += '</div>';
-    
-    // Card 2: Derivatives & Sentiment
-    hybridHtml += '<div class="market-hybrid-card" data-index="1">';
-    hybridHtml += '<div class="market-hybrid-header" onclick="marketHybridToggle(1)">';
-    hybridHtml += '<span class="market-hybrid-title">📊 Derivatives & Sentiment</span>';
-    hybridHtml += '<span class="market-hybrid-fold" id="market-fold-1">▼</span>';
-    hybridHtml += '</div>';
-    hybridHtml += '<div class="market-hybrid-body open" id="market-body-1">'+derivTab+'</div>';
-    hybridHtml += '</div>';
-    
-    // Card 3: Prediction Dashboard
-    hybridHtml += '<div class="market-hybrid-card" data-index="2">';
-    hybridHtml += '<div class="market-hybrid-header" onclick="marketHybridToggle(2)">';
-    hybridHtml += '<span class="market-hybrid-title">🔮 Prediction Dashboard</span>';
-    hybridHtml += '<span class="market-hybrid-fold" id="market-fold-2">▼</span>';
-    hybridHtml += '</div>';
-    hybridHtml += '<div class="market-hybrid-body open" id="market-body-2">'+predictionTab+'</div>';
-    hybridHtml += '</div>';
-    
-    // Card 4: Coin Climate
-    hybridHtml += '<div class="market-hybrid-card" data-index="3">';
-    hybridHtml += '<div class="market-hybrid-header" onclick="marketHybridToggle(3)">';
-    hybridHtml += '<span class="market-hybrid-title">🌤️ Coin Climate</span>';
-    hybridHtml += '<span class="market-hybrid-fold" id="market-fold-3">▼</span>';
-    hybridHtml += '</div>';
-    hybridHtml += '<div class="market-hybrid-body open" id="market-body-3">'+climateTab+'</div>';
-    hybridHtml += '</div>';
-    
-    hybridHtml += '</div>'; // end swipe container
-    
-    // Swipe indicators
-    hybridHtml += '<div class="market-hybrid-dots">';
-    hybridHtml += '<span class="market-hybrid-dot active" id="market-dot-0"></span>';
-    hybridHtml += '<span class="market-hybrid-dot" id="market-dot-1"></span>';
-    hybridHtml += '<span class="market-hybrid-dot" id="market-dot-2"></span>';
-    hybridHtml += '<span class="market-hybrid-dot" id="market-dot-3"></span>';
-    hybridHtml += '</div>';
-    
-    hybridHtml += '</div>'; // end hybrid layout
-    
+    accSections.forEach(function(sec, i) {
+      hybridHtml += '<button type="button" class="market-hybrid-tab' + (i === marketHybridActiveIndex ? ' active' : '') + '" onclick="marketHybridScrollTo(' + i + ')">' + esc(sec.tab) + '</button>';
+    });
+    hybridHtml += '</div><div class="market-hybrid-swipe">';
+    accSections.forEach(function(sec, i) {
+      var open = !!marketAccOpen[i];
+      hybridHtml += '<div class="market-hybrid-card" data-index="' + i + '">';
+      hybridHtml += '<button type="button" class="market-hybrid-header" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="market-body-' + i + '" onclick="marketHybridToggle(' + i + ')">';
+      hybridHtml += '<span class="market-hybrid-title">' + sec.title + '</span>';
+      hybridHtml += '<span class="market-hybrid-summary">' + esc(sec.summary) + '</span>';
+      hybridHtml += '<span class="market-hybrid-fold' + (open ? ' open' : '') + '" id="market-fold-' + i + '" aria-hidden="true">\u25BC</span>';
+      hybridHtml += '</button>';
+      hybridHtml += '<div class="market-hybrid-body' + (open ? ' open' : '') + '" id="market-body-' + i + '"' + (open ? '' : ' hidden') + '>' + sec.body + '</div>';
+      hybridHtml += '</div>';
+    });
+    hybridHtml += '</div></div>';
+
     return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+hybridHtml+cdDecision(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · composite '+num(t.composite,1))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
   }
   
@@ -12267,6 +12234,7 @@
       top += budget.getBoundingClientRect().height;
     }
     top = Math.max(0, Math.round(top));
+    try { document.documentElement.style.setProperty("--polish-sticky-top", (top + 48) + "px"); } catch (e) {}
     [".more-filter-rail", ".sec-nav"].forEach(function (sel) {
       var rail = document.querySelector(sel);
       /* Only overwrite the stylesheet fallback when there is something real to
@@ -12693,8 +12661,12 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
-        manualSec("21 Dec 2026 — Trust & clarity (v2)",
+        manualSec("21 Dec 2026 — Polish (v3)",
           "<p class=\"update-when\">Latest. No gate, sizing or journal rule changed.</p>" +
+          "<p>Market is now tappable sections: Weekly opens first and Derivatives, Prediction and Climate stay folded with their headline showing, instead of one long page. The tabs at the top open the section you tap.</p>" +
+          "<p>On your phone the verdict and a <b>Fetch</b> button stay pinned while you scroll Sizer and Market, so you never lose sight of the call. On a desktop the screens use the width instead of a narrow column, and small grey text is a touch larger and clearer.</p>", true) +
+        manualSec("21 Dec 2026 — Trust & clarity (v2)",
+          "<p class=\"update-when\">Previous pass. No gate, sizing or journal rule changed.</p>" +
           "<p>Signed out is now a proper hard lock: the sign-in card traps keyboard focus and nothing behind it can be reached. Ticket decimals no longer truncate while you type, and clearing a price keeps the old value with a message instead of turning into 0.</p>" +
           "<p>Scout market strength counts only coins that have actually been fetched, weekly bias says <b>BIAS UNAVAILABLE</b> instead of inventing levels, and a fresh journal no longer starts with an example trade.</p>" +
           "<p>One clear stale/sample banner replaces the repeated warnings, a restored draft now says so with a <b>Start fresh</b> option (journal and saved plans are never touched), setting a target stays on the ticket, small buttons are easier to tap, and this page shows which version you are on.</p>", true) +
