@@ -17,6 +17,10 @@
   // instead of "Google Sheet" (BACKEND-WORDING-1 in JavaScript.html).
   window.CJ_BACKEND = 'supabase';
 
+  // TRUST-1 · single source for the version marker: shown on this sign-in
+  // card and read by the app (More → Updates) so they always agree.
+  window.CJ_VERSION = 'v2 · 21 Dec 2026';
+
   var PROJECT_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
   var MARKET_FUNCTION_PATH = '/functions/v1/market-data';
   var KEY_STORAGE = 'crypto-journal-dev-supabase-anon-key-v1';
@@ -677,6 +681,7 @@
       '#cj-supabase-dev-auth .cj-small{font-size:12px;color:#849497;margin-top:14px}' +
       '</style>' +
       '<div class="cj-card"><h2 id="cj-sb-title">Crypto Journal</h2>' +
+      '<p class="cj-small" style="margin:0 0 4px">' + window.CJ_VERSION + '</p>' +
       '<p>Sign in with your own Supabase account, or create one for this development Journal.</p>' +
       '<label for="cj-sb-email">Email</label><input id="cj-sb-email" type="email" autocomplete="username" placeholder="you@example.com">' +
       '<label for="cj-sb-password">Password</label><input id="cj-sb-password" type="password" autocomplete="current-password">' +

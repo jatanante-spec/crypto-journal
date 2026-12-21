@@ -292,6 +292,7 @@
       "";
   }
   var coinHadLocal=false;
+  var draftRestored=false;
   var activeCoinIntent="";
   var activeCoinIntentAt=0;
   try{coinHadLocal=!!localStorage.getItem(KEY);}catch(e){}
@@ -1386,6 +1387,17 @@
 
   var state = load();
   draft = blankTrade(state.settings.coinTicker);
+  /* TRUST-1 · restored only if local state existed AND something resumable
+     differs from a fresh start, so a truly fresh state never shows it. */
+  try {
+    var sampleSizer = sampleBook(pairByTicker(state.settings.coinTicker)).sizer;
+    var ticketDiffers = ["entry", "stop", "target"].some(function (k) {
+      return Number(state.sizer[k]) !== Number(sampleSizer[k]);
+    });
+    var lastPageSaved = false;
+    try { lastPageSaved = !!localStorage.getItem(LAST_PRIMARY_PAGE_KEY); } catch (e) {}
+    draftRestored = !!(coinHadLocal && (ticketDiffers || state.settings.trainingMode || lastPageSaved));
+  } catch (e) { draftRestored = false; }
 
   function canCloud() {
     return typeof google !== "undefined" && google.script && google.script.run;
@@ -4928,6 +4940,42 @@
     return !!state.settings.trainingMode;
   }
 
+  /* TRUST-1 · one version marker, set by the runtime (window.CJ_VERSION) so the
+     sign-in card and the signed-in app always agree. */
+  function appVersion() {
+    return (typeof window !== "undefined" && window.CJ_VERSION) || "";
+  }
+
+  /* TRUST-1 · a single stale/sample banner per screen. The verdict and gate
+     explanations stay; the repeated "fetch first" hints elsewhere are trimmed
+     so this one line carries the warning. */
+  function staleBannerHtml() {
+    var fresh = marketFreshness();
+    if (!fresh.stale) return "";
+    return '<p class="trust-banner" role="status">⚠ ' +
+      (fresh.kind === "sample" ? "Sample prices" : "Stale prices") +
+      " — Fetch before trusting Stop, Target or P/L.</p>";
+  }
+
+  /* TRUST-1 · draft/resume transparency. A restored ticket draft, Training
+     mode or last tab used to resume silently. Show it once per load with a
+     Keep / Start fresh choice. Start fresh only resets the ticket draft to
+     sample defaults, turns Training off and forgets the last tab — journal
+     trades, saved plans and account data are never touched. */
+  var trustNotice = "";
+  function draftBannerHtml() {
+    if (!draftRestored) return "";
+    return '<div class="trust-banner trust-draft" role="status"><span>Draft restored — your ticket' +
+      (trainingOn() ? ", Training mode" : "") +
+      ' and last tab came back from last time.</span>' +
+      '<button type="button" data-action="draft-keep">Keep</button>' +
+      '<button type="button" data-action="draft-clear">Start fresh</button></div>';
+  }
+  function trustBannersHtml() {
+    return draftBannerHtml() + staleBannerHtml() +
+      (trustNotice ? '<p class="trust-banner trust-ok" role="status">' + esc(trustNotice) + "</p>" : "");
+  }
+
   var LESSONS = {
     budget: {
       title: "Day budget (top bar)",
@@ -6536,17 +6584,17 @@
     add('Fetch','Quote freshness',f.fresh.label,'Sample or stale quote blocks entry.',fetchBlockWhy()||'Quote is within the existing client freshness threshold. History components may still be unavailable.','Check that the instruments have current readings.',true,false,check('Fetch')===false?'Needs a fresh Fetch.':'');
     add('Ticket','Ticket geometry',f.out.invalid?'Invalid prices':'Stop < entry < target','Positive entry/stop/target with stop below entry and target above it.',f.out.invalidReason||'A valid ordering of numbers does not establish a structurally sound trade.','Put the numbers in the right order before assessing the plan.',true,false,f.out.invalid?(f.out.invalidReason||'Needs stop < entry < target.'):'');
     add('R:R','Reward / risk',f.out.rewardRisk==null?'Unavailable':num(f.out.rewardRisk,2)+'R / min '+num(Number(state.settings.minRr)||1.5,2)+'R','Use the configured minimum reward/risk.', 'Reward/risk = (target − entry) / (entry − stop), before costs. Do not tighten a stop merely to pass.','Possible reward must justify the planned price risk.',!f.out.invalid&&f.out.rewardRisk!=null,false,check('R:R')===false?rrNeed():'');
-    add('Reach','Target reach',quoteKnown?'Reference '+priceGbp(recentHighPx(),4):'Cached · fetch first','Existing recent-high check, including 0.5% tolerance.','Reference is the maximum of up to 16 daily closes and current provider day high, not every intraday high over 16 days. It is not a forecast or a price ceiling.','A target can be outside this screening range without being impossible.',quoteKnown&&recentHighPx()>0,false,check('Reach')===false?reachNeed():'');
+    add('Reach','Target reach',quoteKnown?'Reference '+priceGbp(recentHighPx(),4):'Cached','Existing recent-high check, including 0.5% tolerance.','Reference is the maximum of up to 16 daily closes and current provider day high, not every intraday high over 16 days. It is not a forecast or a price ceiling.','A target can be outside this screening range without being impossible.',quoteKnown&&recentHighPx()>0,false,check('Reach')===false?reachNeed():'');
     var tideSource=t.trend==='UP'||t.trend==='DOWN'?'daily':'hourly fallback';
-    add('Tide','Tide filter',quoteKnown?(t.tide+' · '+tideSource):'Cached · fetch first','Existing Tide-down filter waits. Daily direction is used when UP/DOWN; otherwise the existing hourly fallback is used.','The calculation is unchanged. Improving hourly structure does not override a DOWN Tide result.','A short recovery and a weak broader trend can coexist.',quoteKnown&&(t.trend==='UP'||t.trend==='DOWN'||c.ready),true,check('Tide')===false?tideNeed():'');
+    add('Tide','Tide filter',quoteKnown?(t.tide+' · '+tideSource):'Cached','Existing Tide-down filter waits. Daily direction is used when UP/DOWN; otherwise the existing hourly fallback is used.','The calculation is unchanged. Improving hourly structure does not override a DOWN Tide result.','A short recovery and a weak broader trend can coexist.',quoteKnown&&(t.trend==='UP'||t.trend==='DOWN'||c.ready),true,check('Tide')===false?tideNeed():'');
     add('Hour','Hourly RSI',quoteKnown&&c.ready&&t.hourRsi!=null?num(t.hourRsi,1)+' / below '+GATE.hourRsi:'Unknown / unverified','Below '+GATE.hourRsi+' when the hourly RSI input is available.','Missing hourly RSI is NON-BLOCKING in the existing engine. This tile can also be unknown when a cached RSI exists but hourly context validation fails. The actual engine result is not overridden by this display.','A missing reading is not a passed reading.',quoteKnown&&c.ready&&t.hourRsi!=null,true,hourIsWait?hourNeed():'','');
     add('Spot','Range position',quoteKnown&&t.high>t.low?num(t.locPct,1)+'% / below '+GATE.spot+'%':'Unknown / cached','Current quote must be below the provider day midpoint.','The gate evaluates the current quote, not the price of a cheaper proposed resting bid. Exactly '+GATE.spot+'% waits.','Where the price is now is different from where you hope to buy.',quoteKnown&&t.high>t.low&&t.low>0,true,spotIsWait?spotNeed():'','');
-    a.push(cdCue('Score','Composite score','context',quoteKnown&&isFinite(t.composite)?'context':'unknown',quoteKnown&&isFinite(t.composite)?num(t.composite,1)+' · context only':'Cached · fetch first','No longer a buy gate (swing plan, Oct 2026). Shown for context.','The score mixes trend, momentum and range fit. In the 119-day study it did not separate good hours from bad ones, so it no longer blocks BUY.','Context, not a gate.'));
+    a.push(cdCue('Score','Composite score','context',quoteKnown&&isFinite(t.composite)?'context':'unknown',quoteKnown&&isFinite(t.composite)?num(t.composite,1)+' · context only':'Cached','No longer a buy gate (swing plan, Oct 2026). Shown for context.','The score mixes trend, momentum and range fit. In the 119-day study it did not separate good hours from bad ones, so it no longer blocks BUY.','Context, not a gate.'));
     a.push(cdCue('In','Open-trade lock','entry',f.inWhy?'block':'pass',f.inWhy?'Open / waiting ticket':'No open ticket','No additional entry while a ticket blocks Log.',f.inWhy||'Journal is flat for the existing lock check. Exchange orders are not queried. Preview-as-flat never removes the real lock.','Do not start another ticket just because the market looks favourable.',f.inWhy?'Waiting for your open ticket to close.':''));
     var account=f.session.halt||f.session.haltProfit||!!f.room;
     a.push(cdCue('Day','Day / risk room','entry',account?'block':'pass',f.session.haltProfit?'BANK':account?'Account limit active':'Within available risk room','Session and available-risk limits still apply.',[f.session.halt||f.session.haltProfit?f.session.reason:'',f.room].filter(Boolean).join(' ')||'Day limits and room check allow this ticket; that alone is not GO.','Keep the risk within the account allowance.',account?([f.session.halt||f.session.haltProfit?f.session.reason:'',f.room].filter(Boolean).join(' ')||'Waiting for account limits to reset.'):''));
     add('RSI','Daily RSI',quoteKnown&&t.rsi!=null?num(t.rsi,1)+' / below 70':'Unknown / cached','The existing daily-hot filter waits at RSI 70 or above.','This reading is calculated from the cached daily series, separately from hourly RSI. Independent daily component timestamps are not stored.','The daily and hourly rhythms are different instruments.',quoteKnown&&(state.closes||[]).length>=15&&t.rsi!=null,true,check('RSI')===false?rsiNeed():'');
-    a.push(cdCue('Tape','Tape veto','entry',!quoteKnown?'unknown':t.action==='STAND ASIDE'||t.action==="DON'T BUY"?'wait':'pass',quoteKnown?(t.action==='STAND ASIDE'||t.action==="DON'T BUY"?t.action:t.action+' · no veto'):'Cached · fetch first','Existing STAND ASIDE / DON’T BUY tape veto remains active.',t.reason,'A separate stop sign still matters, even with other green lights.',quoteKnown&&(t.action==='STAND ASIDE'||t.action==="DON'T BUY")?'Waiting for the tape veto to lift: '+(t.reason||t.action):''));
+    a.push(cdCue('Tape','Tape veto','entry',!quoteKnown?'unknown':t.action==='STAND ASIDE'||t.action==="DON'T BUY"?'wait':'pass',quoteKnown?(t.action==='STAND ASIDE'||t.action==="DON'T BUY"?t.action:t.action+' · no veto'):'Cached','Existing STAND ASIDE / DON’T BUY tape veto remains active.',t.reason,'A separate stop sign still matters, even with other green lights.',quoteKnown&&(t.action==='STAND ASIDE'||t.action==="DON'T BUY")?'Waiting for the tape veto to lift: '+(t.reason||t.action):''));
     function context(id,name,value,known,rule,detail){a.push(cdCue(id,name,'context',known?'context':'unknown',known?value:'Unavailable / unverified',rule,detail,'Context explains conditions. It never unlocks buying by itself.'));}
     context('Recovery','Hourly recovery',f.observation.trend+' · '+f.observation.watch,c.ready,'T1 completed-hour observations, not entry approval.',f.observation.reason);
     context('EMA','Hourly EMA20',c.ready?priceGbp(c.ema[c.ema.length-1],5):'',c.ready,'Hourly exponential average, separate from daily averages.','Last plotted hourly observation can differ from the current quote. Pivots need later bars for confirmation.');
@@ -7141,7 +7189,7 @@
     '</section>';
   }
 
-  function cdTimeframes(f){var t=f.t;return '<div class="cd-timeframes"><div><small>Hourly · completed evidence</small><b>'+esc(f.c.ready?f.observation.trend+' · '+f.observation.watch:'Unknown · hourly evidence needed')+'</b></div><div><small>Daily / Tide</small><b>'+esc(f.fresh.kind==='sample'?'Unknown · Fetch first':f.fresh.stale?'Cached · Fetch first':'Tide '+t.tide+' · '+(!t.hasMa20?'SMA20 unavailable':t.aboveMa20?'above SMA20':'below / at SMA20'))+'</b></div></div>';}
+  function cdTimeframes(f){var t=f.t;return '<div class="cd-timeframes"><div><small>Hourly · completed evidence</small><b>'+esc(f.c.ready?f.observation.trend+' · '+f.observation.watch:'Unknown · hourly evidence needed')+'</b></div><div><small>Daily / Tide</small><b>'+esc(f.fresh.kind==='sample'?'Unknown':f.fresh.stale?'Cached':'Tide '+t.tide+' · '+(!t.hasMa20?'SMA20 unavailable':t.aboveMa20?'above SMA20':'below / at SMA20'))+'</b></div></div>';}
   function cdPlanHtml(f){var p=f.plan,specific='';if(!p.ok&&p.status==='NO_SETUP'&&p.candidates&&p.candidates.length){var hasRr=p.candidates.some(function(c){return c.reason==='Reward/risk below minimum';});var hasCap=p.candidates.some(function(c){return c.reason==='Above recent-reference cap';});if(hasRr&&hasCap)specific='Target R/R and cap blocked \u2014 no valid target';else if(hasRr)specific='Target R/R below minimum \u2014 structure is tight';else if(hasCap)specific='Target exceeds recent-high cap';else specific='No valid target from current structure';}var label=p.ok?'Proposal ready \u2014 review':p.status==='ENTRY_NEEDED'?'Enter your Bid first':p.status==='DATA_MISSING'?'Cannot calculate \u2014 data missing':specific||'No suitable setup around this entry';return '<section class="cd-card cd-plan" data-bp-plan><h3>Swing plan · 4-hour swings</h3><p class="'+(p.ok?'cd-pass':'cd-wait')+'"><b>'+esc(label)+'</b></p>'+(p.ok?p1PlanHtml(f.t):'<p class="cd-plan-reason">'+esc(p.reason)+'</p>'+pcRejected(p)+'<p class="cd-small">No new stop or target calculated. Your saved prices are unchanged.</p>'+p1PlanTraining())+bpFeedHtml()+'<p class="cd-small">Pattern context: '+esc(pcLabel(f.pc.code))+' · not entry approval.</p><button type="button" data-action="pc-open" data-ticker="'+esc(f.coin)+'">Inspect pattern context</button></section>';}
 
   function bpFeedHtml(){var f=state.market.hourlyFeed,sw=state.market.swing4h,swp=swingFeedProblem(sw,state.settings.coinId,state.settings.vsCurrency);return '<details class="cd-fold" data-cd-fold="candle-feed"><summary>Candle data · '+esc(f&&f.status==='READY'?f.source:'inspect availability')+'</summary><div>'+'<p>'+esc(swp?'4-hour swings: '+swp:'4-hour swings: '+sw.count+' bars (14 days) · last bar '+swingAt(sw.barAt)+' · '+sw.source)+'</p>'+(f?'<p>'+esc('Status: '+f.status+' · '+f.source+' · '+String(f.currency||'unknown').toUpperCase())+'</p><p>'+esc('Last completed candle: '+(f.barAt||'unavailable')+' · '+(f.count||0)+' hourly observations')+'</p><p>'+esc(f.note||'')+'</p>'+(Array.isArray(f.attempts)?f.attempts:[]).map(function(a){return '<p>'+esc(a.source+': '+a.status+(a.reason?' — '+a.reason:''))+'</p>';}).join(''):'<p>No BP1 candle report yet. Install the BP1 backend and Fetch. Older saved hourly ATR may still be present, but its separate provider metadata was not retained.</p>')+'<p class="cd-small">Quote/range and candle providers can differ. No Revolut order-book or fill data is available. A chart refresh is not proof that candle-based planning is ready.</p></div></details>';}
@@ -8969,7 +9017,7 @@
         "). Tighten Stop or tap a closer R. Do not copy this to Revolut.</p>"
       : '<p class="muted coin-hint">' + (state.market && state.market.lastFetchedAt
           ? 'Green = this take-profit is realistic. Set that sell on Revolut only if Log is not Don\'t buy.'
-          : 'Sample/stale prices — Fetch first, and only set anything on Revolut if Log is not Don\'t buy.') + '</p>';
+          : 'Only set anything on Revolut if Log is not Don\'t buy.') + '</p>';
     return teach("rrset", '<div class="rr-targets"><span>Set target</span>' + buttons + hint + "</div>", true);
   }
 
@@ -12644,9 +12692,14 @@
       '<div class="manual-screen updates-screen">' +
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
-        '<p class="muted">This list lives under More. Manual is still the how-to.</p>' +
+        '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("21 Dec 2026 — Trust & clarity (v2)",
+          "<p class=\"update-when\">Latest. No gate, sizing or journal rule changed.</p>" +
+          "<p>Signed out is now a proper hard lock: the sign-in card traps keyboard focus and nothing behind it can be reached. Ticket decimals no longer truncate while you type, and clearing a price keeps the old value with a message instead of turning into 0.</p>" +
+          "<p>Scout market strength counts only coins that have actually been fetched, weekly bias says <b>BIAS UNAVAILABLE</b> instead of inventing levels, and a fresh journal no longer starts with an example trade.</p>" +
+          "<p>One clear stale/sample banner replaces the repeated warnings, a restored draft now says so with a <b>Start fresh</b> option (journal and saved plans are never touched), setting a target stays on the ticket, small buttons are easier to tap, and this page shows which version you are on.</p>", true) +
         manualSec("21 Sep 2026 — RISK-AD · a fill allowance, fees that match the exchange, an honest amber, and rows that remember",
-          "<p class=\"update-when\">Latest. Four small changes to what the app assumes and records. No gate changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Four small changes to what the app assumes and records. No gate changed.</p>" +
           "<p>A stop that triggers becomes a market order, so a ticket sized on the stop price assumes a perfect fill. <b>Fill allowance %</b> in Settings widens the gap the ticket is sized on: at 0.15 a \u00a3500 idea on a 0.83% stop becomes \u00a3423, so the loss you planned is still the loss you take. Your stop and target boxes are untouched, and 0 keeps the old behaviour.</p>" +
           "<p><b>Fees</b> can now be entered per leg — buy and sell — which is how an exchange bills you. Revolut X spot charges nothing to buy and 0.09% to sell, which a single Maker/Taker switch cannot say. Rows saved before this read through the switch, so nothing already logged changes colour.</p>" +
           "<p><b>Volatility that was not measured</b> no longer reads as a clean pass. With no ATR from the last Fetch the stop tile now says <i>Stop width unmeasured</i> in amber and the safer-stop offer stays closed, because a missing measurement is not a green light. Advisory only — it still cannot block a buy.</p>" +
@@ -15491,10 +15544,10 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       if (budget) budget.innerHTML = budgetBar(computeSession(state.trades, state.settings));
       var banner = trainBanner();
       var command = commandStripHtml();
-      if (page === "sizer") main.innerHTML = banner + command + renderSizer();
-      else if (page === "journal") main.innerHTML = banner + command + renderJournal();
+      if (page === "sizer") main.innerHTML = banner + command + trustBannersHtml() + renderSizer();
+      else if (page === "journal") main.innerHTML = banner + command + trustBannersHtml() + renderJournal();
       else if (page === "market") {
-        main.innerHTML = banner + command + renderMarket();
+        main.innerHTML = banner + command + trustBannersHtml() + renderMarket();
         window.marketHybridInitScrollListener();
       }
       else if (page === "scout") main.innerHTML = command + renderTriage();
@@ -15791,6 +15844,20 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var btn = e.target.closest("[data-action]");
     if (!btn) return;
     var action = btn.getAttribute("data-action");
+    if(action==='draft-keep'){draftRestored=false;render();return;}
+    if(action==='draft-clear'){
+      /* TRUST-1 · draft-only reset: ticket back to sample defaults for the
+         active coin, Training off, last tab forgotten. Trades, saved plans
+         and account data are untouched. */
+      state.sizer = Object.assign({}, sampleBook(pairByTicker(state.settings.coinTicker)).sizer);
+      state.settings.trainingMode = false;
+      coach.id = null; coach.tour = false; hideCoach(); hidePillPop();
+      try { localStorage.removeItem(LAST_PRIMARY_PAGE_KEY); } catch (e) {}
+      stashActiveBook();
+      draftRestored = false;
+      trustNotice = "Draft cleared — ticket reset to sample prices. Journal and saved plans untouched.";
+      save(); render(); return;
+    }
     if(action==='plans-jump'){var plansPanel=document.querySelector('.saved-plans-panel');if(!plansPanel){page='sizer';render();plansPanel=document.querySelector('.saved-plans-panel');}if(plansPanel){plansPanel.scrollIntoView({behavior:'smooth',block:'start'});}return;}
     if(action==='p1-show-gates'){cdOpen('why',null,btn);return;}
     if(action==='p1-show-gates-legacy'){var fold=document.getElementById('sizer-gates-fold');if(fold){fold.open=true;document.querySelectorAll('[data-fold="sizer-gates-fold"]').forEach(function(n){n.classList.add('on');});var block=fold.querySelector('.p1-gates');if(block){block.setAttribute('tabindex','-1');block.focus({preventScroll:true});block.scrollIntoView({block:'start'});}}return;}
@@ -16002,13 +16069,25 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       save();
       render();
     } else if (action === "use-rr") {
+      /* TRUST-1 · setting a target must never leave the ticket. The handler
+         never changed page, but the re-render dropped focus to the top of
+         the document (and, signed out in the audit, focus theft made the
+         view appear to jump to Scout). Pin the page, keep scroll, restore
+         focus to the same R button and announce the new target. */
       var rMult = Number(btn.getAttribute("data-r"));
       var nextTarget = targetAtR(state.sizer.entry, state.sizer.stop, rMult);
       if (nextTarget > state.sizer.entry) {
+        var keepPage = page;
+        var keepScroll = window.pageYOffset || 0;
         state.sizer.target = nextTarget;
         errorMsg = "";
+        trustNotice = "Target set to " + priceGbp(nextTarget, 3) + " (" + num(rMult, 1) + "R).";
         save();
+        page = keepPage;
         render();
+        window.scrollTo(0, keepScroll);
+        var rrBtn = document.querySelector('[data-action="use-rr"][data-r="' + rMult + '"]');
+        if (rrBtn) rrBtn.focus({ preventScroll: true });
       }
     } else if (action === "use-adapted") {
       var mAd = computeMarket(state.market);
