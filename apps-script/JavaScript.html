@@ -9410,6 +9410,182 @@
     return { rows: rows, tips: tips, leak: leak };
   }
 
+
+  /* INSIGHT-1 (v4) · journal insight: equity curve, R distribution, weekly review,
+     backup reminder. Reads closed trades only (exit set, net P/L after fees from
+     computeTrade — the same numbers Closed stats uses). Part-sold portions are not
+     modelled separately in this app, so nothing here invents them. Close date is
+     stamped from v4 (closedAt); older rows fall back to their entry date. */
+  /* INSIGHT-PURE-START */
+  function insightEquity(rows) {
+    var points = [0], cum = 0, peak = 0, trough = 0, maxDd = 0, runPeak = 0;
+    (rows || []).forEach(function (r) {
+      cum += Number(r.net) || 0;
+      points.push(cum);
+      if (cum > peak) peak = cum;
+      if (cum < trough) trough = cum;
+      if (cum > runPeak) runPeak = cum;
+      if (runPeak - cum > maxDd) maxDd = runPeak - cum;
+    });
+    return { points: points, total: cum, peak: peak, trough: trough, maxDrawdown: maxDd, n: (rows || []).length };
+  }
+  function insightBuckets(rows) {
+    var labels = ["≤ −1R", "−1 to −0.5R", "−0.5 to 0R", "0 to 1R", "1 to 2R", "≥ 2R"];
+    var counts = [0, 0, 0, 0, 0, 0], beyond = 0, withR = 0;
+    (rows || []).forEach(function (r) {
+      if (r.r == null || !isFinite(r.r)) return;
+      withR++;
+      if (r.r < -1) beyond++;
+      var i = r.r <= -1 ? 0 : r.r <= -0.5 ? 1 : r.r < 0 ? 2 : r.r < 1 ? 3 : r.r < 2 ? 4 : 5;
+      counts[i]++;
+    });
+    return { labels: labels, counts: counts, beyond: beyond, withR: withR };
+  }
+  function insightWeekly(rows, nowMs) {
+    var from = nowMs - 7 * 24 * 60 * 60 * 1000;
+    var wk = (rows || []).filter(function (r) { return r.ms != null && r.ms > from && r.ms <= nowMs; });
+    var net = 0, netR = 0, rN = 0, wins = 0, best = null, worst = null, bySetup = {};
+    wk.forEach(function (r) {
+      net += Number(r.net) || 0;
+      if (r.net > 0) wins++;
+      if (r.r != null && isFinite(r.r)) { netR += r.r; rN++; }
+      if (!best || r.net > best.net) best = r;
+      if (!worst || r.net < worst.net) worst = r;
+      var k = r.setup || "No tag";
+      if (!bySetup[k]) bySetup[k] = { setup: k, n: 0, netR: 0 };
+      bySetup[k].n++;
+      if (r.r != null && isFinite(r.r)) bySetup[k].netR += r.r;
+    });
+    var lesson;
+    if (!wk.length) lesson = "No closed trades this week.";
+    else if (worst && worst.r != null && worst.r < -1)
+      lesson = "Biggest leak: " + worst.coin + " closed at " + worst.r.toFixed(2) + "R — beyond the planned −1R.";
+    else {
+      var top = null;
+      Object.keys(bySetup).forEach(function (k) {
+        var b = bySetup[k];
+        if (b.n >= 2 && b.netR > 0 && (!top || b.netR > top.netR)) top = b;
+      });
+      if (top) lesson = "Best setup: " + top.setup + " (+" + top.netR.toFixed(2) + "R over " + top.n + " trades).";
+      else if (net > 0) lesson = "Net positive week and no loss went beyond −1R.";
+      else lesson = "Net negative week; no single loss went beyond −1R.";
+    }
+    return { n: wk.length, net: net, netR: rN ? netR : null, wins: wins,
+      winRatePct: wk.length ? (wins / wk.length) * 100 : null, best: best, worst: worst, lesson: lesson };
+  }
+  function insightBackupAge(lastMs, nowMs) {
+    if (!lastMs || !isFinite(lastMs)) return { days: null, due: true, label: "never" };
+    var days = Math.floor((nowMs - lastMs) / (24 * 60 * 60 * 1000));
+    if (days < 0) days = 0;
+    return { days: days, due: days > 14,
+      label: days === 0 ? "today" : days === 1 ? "1 day ago" : days + " days ago" };
+  }
+  /* INSIGHT-PURE-END */
+
+  var insightBackupDismissed = false;
+  function insightRows() {
+    var rows = [];
+    (state.trades || []).forEach(function (t, i) {
+      if (!t || t.exit == null) return;
+      var c = computeTrade(t, state.settings);
+      if (c.netPlGbp == null) return;
+      var ms = t.closedAt ? Date.parse(t.closedAt)
+        : t.date ? Date.parse(t.date + "T12:00:00")
+        : t.openedAt ? Date.parse(t.openedAt) : null;
+      rows.push({ coin: t.coin || "?", setup: t.setup || "", net: c.netPlGbp,
+        r: c.rMultiple, ms: isFinite(ms) ? ms : null, idx: i });
+    });
+    rows.sort(function (a, b) {
+      var am = a.ms == null ? 0 : a.ms, bm = b.ms == null ? 0 : b.ms;
+      return am !== bm ? am - bm : b.idx - a.idx;
+    });
+    return rows;
+  }
+  function insightLastExportMs() {
+    try {
+      var v = Number(localStorage.getItem("cjLastExportAt"));
+      return v > 0 ? v : null;
+    } catch (e) { return null; }
+  }
+  function markBackupExport() {
+    try { localStorage.setItem("cjLastExportAt", String(Date.now())); } catch (e) {}
+    insightBackupDismissed = false;
+  }
+  function insightPanelHtml() {
+    var rows = insightRows();
+    var eq = insightEquity(rows);
+    var bk = insightBuckets(rows);
+    var wk = insightWeekly(rows, Date.now());
+    var backup = insightBackupAge(insightLastExportMs(), Date.now());
+    var html = '<section class="insight-panel"><div class="closed-stats-head">' +
+      "<div><b>Insight</b><small>all closed trades · net after fees · filters above don't apply here</small></div></div>";
+    if ((state.trades || []).length && backup.due && !insightBackupDismissed) {
+      html += '<div class="insight-backup" role="status"><span>Last backup: ' + esc(backup.label) +
+        '. Export a copy so a lost phone is not a lost journal.</span>' +
+        '<button class="btn secondary" type="button" data-action="export-json">Export JSON</button>' +
+        '<button class="btn secondary" type="button" data-action="insight-backup-dismiss">Not now</button></div>';
+    }
+    /* Weekly review */
+    html += '<div class="insight-week"><b>Last 7 days</b>';
+    if (!wk.n) {
+      html += '<p class="muted">' + esc(wk.lesson) + "</p>";
+    } else {
+      html += '<div class="closed-stats-grid">' +
+        "<div><label>Closed</label><b>" + wk.n + "</b></div>" +
+        "<div><label>Net</label><b class=\"" + (wk.net > 0 ? "up" : wk.net < 0 ? "down" : "") + "\">" + gbp(wk.net) + "</b></div>" +
+        "<div><label>Net R</label><b>" + (wk.netR == null ? "—" : (wk.netR >= 0 ? "+" : "−") + Math.abs(wk.netR).toFixed(2) + "R") + "</b></div>" +
+        "<div><label>Win rate</label><b>" + pct(wk.winRatePct, 0) + "</b></div></div>" +
+        '<p class="muted">Best ' + esc(wk.best.coin) + " " + gbp(wk.best.net) +
+        " · Worst " + esc(wk.worst.coin) + " " + gbp(wk.worst.net) + "</p>" +
+        '<p class="insight-lesson">' + esc(wk.lesson) + "</p>";
+    }
+    html += "</div>";
+    /* Equity curve */
+    html += '<div class="insight-equity"><b>Equity curve</b>';
+    if (rows.length < 2) {
+      html += '<p class="muted">Close 2+ trades to see your equity curve.</p>';
+    } else {
+      var W = 320, H = 110, pad = 8;
+      var lo = Math.min(0, eq.trough), hi = Math.max(0, eq.peak), span = (hi - lo) || 1;
+      function X(i) { return (pad + (i / (eq.points.length - 1)) * (W - pad * 2)).toFixed(1); }
+      function Y(v) { return (H - pad - ((v - lo) / span) * (H - pad * 2)).toFixed(1); }
+      var pts = eq.points.map(function (v, i) { return X(i) + "," + Y(v); }).join(" ");
+      var summary = "Equity curve over " + rows.length + " closed trades: total " + gbp(eq.total) +
+        ", peak " + gbp(eq.peak) + ", largest drawdown " + gbp(eq.maxDrawdown) + ".";
+      html += '<svg class="insight-svg" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(summary) + '">' +
+        '<line x1="' + pad + '" x2="' + (W - pad) + '" y1="' + Y(0) + '" y2="' + Y(0) + '" class="insight-zero"/>' +
+        '<polyline points="' + pts + '" class="insight-line"/>' +
+        '<circle cx="' + X(eq.points.length - 1) + '" cy="' + Y(eq.total) + '" r="3.5" class="insight-dot"/></svg>' +
+        '<p class="muted">Total ' + gbp(eq.total) + " over " + rows.length + " closed trades · peak " +
+        gbp(eq.peak) + " · largest drawdown " + gbp(eq.maxDrawdown) + "</p>";
+    }
+    html += "</div>";
+    /* R distribution */
+    html += '<div class="insight-dist"><b>R distribution</b>';
+    if (!bk.withR) {
+      html += '<p class="muted">No closed trades with an R yet.</p>';
+    } else {
+      var maxC = Math.max.apply(null, bk.counts.concat([1]));
+      html += '<div class="insight-bars" role="img" aria-label="R distribution: ' +
+        esc(bk.labels.map(function (l, i) { return l + ": " + bk.counts[i]; }).join(", ")) + '">' +
+        bk.counts.map(function (c, i) {
+          return '<div class="insight-bar"><span class="insight-bar-count">' + c + "</span>" +
+            '<i style="height:' + Math.round((c / maxC) * 56) + 'px" class="' +
+            (i === 0 && c ? "bad" : i >= 3 ? "good" : "") + '"></i>' +
+            '<span class="insight-bar-label">' + esc(bk.labels[i]) + "</span></div>";
+        }).join("") + "</div>" +
+        (bk.beyond
+          ? '<p class="insight-lesson">' + bk.beyond + (bk.beyond === 1 ? " loss" : " losses") +
+            " beyond −1R — the stop plan was not the loss taken.</p>"
+          : '<p class="muted">No losses beyond −1R. The stop plan held.</p>');
+    }
+    html += "</div>";
+    html += '<p class="muted coin-hint">Last backup: ' + esc(backup.label) +
+      ' · <button class="btn secondary insight-export" type="button" data-action="export-json">Export JSON</button></p>';
+    html += "</section>";
+    return html;
+  }
+
   function closedStatsPanel(stats, bySetup, byCoin) {
     if (!stats.closed) {
       return teach("closedstats",
@@ -11083,6 +11259,7 @@
       return;
     }
     t.exit = roundPrice(px, 3);
+    t.closedAt = new Date().toISOString(); // INSIGHT-1: close date for weekly review
     if (!t.units && t.entry) t.units = t.sizeGbp / t.entry;
     errorMsg = "";
     fixingId = null;
@@ -11530,6 +11707,7 @@
         openCards.join("") + "</div></div>";
     }
     listHtml += closedStatsPanel(stats, bySetup, byCoin);
+    listHtml += insightPanelHtml();
     listHtml += gateStatsPanel(state.trades, state.settings);
     if (closedCards.length) {
       listHtml += '<div class="trade-section"><p class="trade-section-label">Past · closed</p><div class="trade-list">' +
@@ -12661,8 +12839,12 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
-        manualSec("21 Dec 2026 — Polish (v3)",
+        manualSec("21 Dec 2026 — Insight (v4)",
           "<p class=\"update-when\">Latest. No gate, sizing or journal rule changed.</p>" +
+          "<p>Journal gains an <b>Insight</b> panel under Closed stats: an equity curve of cumulative net P/L over your closed trades, an R distribution showing whether losses really stop at −1R, and a last-7-days review with best/worst trade and one lesson read from your own numbers.</p>" +
+          "<p>It also remembers when you last exported (on this device only) and nudges you if it has been over two weeks. Closing a trade now records the close date; older rows use their entry date in the weekly review.</p>", true) +
+        manualSec("21 Dec 2026 — Polish (v3)",
+          "<p class=\"update-when\">Previous pass. No gate, sizing or journal rule changed.</p>" +
           "<p>Market is now tappable sections: Weekly opens first and Derivatives, Prediction and Climate stay folded with their headline showing, instead of one long page. The tabs at the top open the section you tap.</p>" +
           "<p>On your phone the verdict and a <b>Fetch</b> button stay pinned while you scroll Sizer and Market, so you never lose sight of the call. On a desktop the screens use the width instead of a narrow column, and small grey text is a touch larger and clearer.</p>", true) +
         manualSec("21 Dec 2026 — Trust & clarity (v2)",
@@ -16261,8 +16443,12 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         exitPx = box ? box.value : 0;
       }
       closeTrade(closeId, exitPx);
+    } else if (action === "insight-backup-dismiss") {
+      insightBackupDismissed = true;
+      render();
     } else if (action === "export-json") {
       downloadText("trades.json", JSON.stringify(state.trades, null, 2), "application/json");
+      markBackupExport(); render();
     } else if (action === "export-csv") {
       var header = "#,Date,Coin,Side,Setup,Entry,Stop,Target,Size GBP,Units,Exit,P/L GBP,Net P/L,Fee,P/L %,R,Maker/Taker,Followed stop,Notes";
       var lines = state.trades.map(function (t, i) {
@@ -16270,6 +16456,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         return [i + 1, t.date, t.coin, t.side, t.setup || "", t.entry, t.stop, t.target, t.sizeGbp, t.units, t.exit == null ? "" : t.exit, c.plGbp == null ? "" : c.plGbp, c.netPlGbp == null ? "" : c.netPlGbp, c.feeGbp, c.plPct == null ? "" : c.plPct, c.rMultiple == null ? "" : c.rMultiple, t.feeKind, t.followedStop, String(t.notes).replace(/,/g, ";")].join(",");
       });
       downloadText("trades.csv", [header].concat(lines).join("\n"), "text/csv");
+      markBackupExport(); render();
     } else if (action === "use-sizer") {
       var tape = computeTape(state.market, state.closes);
       state.sizer.entry = tape.price;
@@ -16291,6 +16478,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       else if (deskKind === "ticket") focusSizerTicket();
     } else if (action === "backup") {
       downloadText("scalping-journal-backup.json", JSON.stringify(state, null, 2), "application/json");
+      markBackupExport(); render();
     } else if (action === "reset") {
       if (confirm(storeText("Clear trades on THIS phone or laptop only? The Google Sheet copy is kept. Tap Sync now after if you want it back.", "Clear trades on THIS phone or laptop only? Your account copy is kept. Tap Sync now after if you want it back."))) {
         state = defaultState();
