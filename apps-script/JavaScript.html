@@ -1337,11 +1337,9 @@
       },
       sizer: Object.assign({}, sol.sizer),
       market: Object.assign({}, sol.market),
-      trades: [{
-        id: "example-1", date: "2026-08-29", coin: "SOL", side: "Buy",
-        entry: 76.683, stop: 75.916, target: 78.216, sizeGbp: 10, units: 0.130407,
-        exit: null, feeKind: "Maker", followedStop: "Yes", notes: "Example row - delete before live use", setup: "Breakout"
-      }],
+      /* HARD-LOCK-1 · No example open trade in a fresh journal: it read as a real
+         holding with live P/L. Existing saved states are untouched. */
+      trades: [],
       plans: [],
       closes: sol.closes.slice(),
       hourly: [],
@@ -8969,7 +8967,9 @@
     var hint = reach.far
       ? '<p class="ticket-guard">Target is above the last 16 days (high ' + priceGbp(reach.high, 2) +
         "). Tighten Stop or tap a closer R. Do not copy this to Revolut.</p>"
-      : '<p class="muted coin-hint">Green = this take-profit is realistic. Set that sell on Revolut only if Log is not Don\'t buy.</p>';
+      : '<p class="muted coin-hint">' + (state.market && state.market.lastFetchedAt
+          ? 'Green = this take-profit is realistic. Set that sell on Revolut only if Log is not Don\'t buy.'
+          : 'Sample/stale prices — Fetch first, and only set anything on Revolut if Log is not Don\'t buy.') + '</p>';
     return teach("rrset", '<div class="rr-targets"><span>Set target</span>' + buttons + hint + "</div>", true);
   }
 
@@ -9421,7 +9421,8 @@
 
   function field(label, bind, value, type, tipId, infoKey) {
     type = type || "number";
-    var step = type === "number" ? ' step="any"' : "";
+    var step = type === "number" ? ' step="any" inputmode="decimal"' : "";
+    if (/^(sizer\.(entry|stop|target)|market\.(price|high24h|low24h))$/.test(bind)) step += ' min="0"';
     /* infoKey is MORE-FILTERED-1 only: it drops a small "i" next to the label. The note
        itself is printed by moreNote() outside the cluster so it can use the full width. */
     return '<label class="cell' + (trainingOn() && tipId ? " teach" : "") + '"' +
@@ -11562,10 +11563,19 @@
   function weeklyStructureHtml(){
     var t = state.market || {};
     var price = t.price || 0;
-    var prevWeekHigh = t.prevWeekHigh || (price * 1.05);
-    var prevWeekLow = t.prevWeekLow || (price * 0.95);
+    /* HARD-LOCK-1 · Previous-week levels are never fetched, so the old code
+       invented them as price ±5% and still printed a BULLISH/BEARISH BIAS.
+       Without real levels there is no bias to show. */
+    if (!(Number(t.prevWeekHigh) > 0) || !(Number(t.prevWeekLow) > 0) || !(price > 0)) {
+      return '<div style="padding:8px 0;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+        '<span style="font-size:12px;font-weight:700;color:#e8eefc;">Weekly Structure</span>' +
+        '<span style="background:#3a4356;color:#c7d2e0;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;">BIAS UNAVAILABLE</span></div>' +
+        '<p style="font-size:12px;color:#8b949e;margin:0;">Previous-week high/low are not in the fetched data, so no weekly bias is calculated. Fetching prices does not invent them.</p></div>';
+    }
+    var prevWeekHigh = Number(t.prevWeekHigh);
+    var prevWeekLow = Number(t.prevWeekLow);
     var midpoint = (prevWeekHigh + prevWeekLow) / 2;
-    var weeklyOpen = t.weeklyOpen || (price * 0.99);
+    var weeklyOpen = Number(t.weeklyOpen) > 0 ? Number(t.weeklyOpen) : price;
     var mondayHigh = t.mondayHigh || (price * 1.02);
     var mondayLow = t.mondayLow || (price * 0.98);
     
@@ -15432,6 +15442,19 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
 
   function render() {
     var savedScroll = window.pageYOffset || document.documentElement.scrollTop || 0;
+    /* HARD-LOCK-1 · A background refresh re-render used to replace the ticket
+       input mid-typing, truncating decimals (76.85 -> 76.8) and stealing focus.
+       Remember the focused bound field and restore it after the redraw. */
+    var focusBind = null, focusValue = null, focusPage = page, focusSel = null;
+    try {
+      var ae = document.activeElement;
+      if (ae && ae.getAttribute && ae.getAttribute("data-bind") &&
+          /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) {
+        focusBind = ae.getAttribute("data-bind");
+        focusValue = ae.value;
+        if (typeof ae.selectionStart === "number") focusSel = [ae.selectionStart, ae.selectionEnd];
+      }
+    } catch (e) {}
     rememberPrimaryPage(page);
     var trendTip=document.getElementById('triage-trend-popover');if(trendTip)trendTip.remove();
     var oldTriage=document.getElementById("triage-rows");if(oldTriage)triageScroll=oldTriage.scrollTop;
@@ -15507,6 +15530,18 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       observeCoinNavigation();
       if(quickSwitchOpen)renderQuickSwitch();
       cpFold();
+      if (focusBind && page === focusPage) {
+        var restoreEl = main.querySelector('[data-bind="' + focusBind + '"]');
+        /* Only reclaim focus for uncommitted typing (rendered value differs).
+           A commit render after Tab/blur must not drag focus back. */
+        if (restoreEl && document.activeElement !== restoreEl && restoreEl.value !== focusValue) {
+          restoreEl.value = focusValue;
+          restoreEl.focus({ preventScroll: true });
+          if (focusSel && restoreEl.setSelectionRange) {
+            try { restoreEl.setSelectionRange(focusSel[0], focusSel[1]); } catch (e) {}
+          }
+        }
+      }
       window.scrollTo(0,savedScroll);
     } catch (err) {
       main.innerHTML = '<p class="toast-error">Screen failed to draw: ' + esc(err && err.message ? err.message : String(err)) + "</p>";
@@ -15556,8 +15591,16 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       else if (sk === "riskPct") applyRiskPct(value);
       else state.settings[sk] = Number(value) || 0;
     } else if (bind.indexOf("sizer.") === 0) {
-      errorMsg = "";
-      state.sizer[bind.slice(6)] = Number(value) || 0;
+      var sizerKey = bind.slice(6), sizerNum = Number(value);
+      if (value === "" || !isFinite(sizerNum) || sizerNum <= 0) {
+        /* HARD-LOCK-1 · Clearing a ticket price used to coerce it to 0 and a
+           negative was accepted silently. Keep the previous price and say so. */
+        errorMsg = sizerKey.charAt(0).toUpperCase() + sizerKey.slice(1) +
+          " must be a positive price — previous value kept.";
+      } else {
+        errorMsg = "";
+        state.sizer[sizerKey] = sizerNum;
+      }
     } else if (bind.indexOf("market.") === 0) {
       state.market[bind.slice(7)] = Number(value) || 0;
     }
@@ -16797,14 +16840,19 @@ function triageUnfoldHtml(r, o){
       else if (vw === 'NO-GO' || vw === 'BANK') nogos++;
       else waits++;
     });
-    /* Detect market correlation: count coins with negative change */
-    var downs = rows.filter(function(r) { return r.change != null && r.change < 0; }).length;
-    var total = rows.length || 1;
+    /* Detect market correlation among FETCHED coins only. HARD-LOCK-1: coins
+       with no fetched change used to count as "up", so an unfetched Scout read
+       "Market strong · 6/6 up". Unknown is unknown, not strength. */
+    var known = rows.filter(function(r) { return r.change != null && isFinite(Number(r.change)); });
+    var downs = known.filter(function(r) { return Number(r.change) < 0; }).length;
+    var total = known.length;
     var marketStatus = '';
-    if (downs >= Math.ceil(total * 0.7)) {
-      marketStatus = '<span class="pf-market-status weak">● Market weak · ' + downs + '/' + total + ' down</span>';
+    if (!total) {
+      marketStatus = '<span class="pf-market-status">● Market unknown · not fetched</span>';
+    } else if (downs >= Math.ceil(total * 0.7)) {
+      marketStatus = '<span class="pf-market-status weak">● Market weak · ' + downs + '/' + total + ' fetched down</span>';
     } else if (downs <= Math.floor(total * 0.3)) {
-      marketStatus = '<span class="pf-market-status ok">● Market strong · ' + (total - downs) + '/' + total + ' up</span>';
+      marketStatus = '<span class="pf-market-status ok">● Market strong · ' + (total - downs) + '/' + total + ' fetched up</span>';
     }
     return '<div class="pf-health-bar"><span class="pf-dot buy"></span><span class="pf-count">' + buys + ' BUY</span>' +
       (waits ? '<span class="pf-dot wait"></span><span class="pf-count">' + waits + ' WAIT</span>' : '') +
@@ -17721,6 +17769,20 @@ function triageUnfoldHtml(r, o){
     if(page==='market')applySectionFilter('market');
     return out;
   };
+
+  /* HARD-LOCK-1 · Many controls are <span role="button" tabindex="0"> (plan
+     style switch, chips, mini actions). Browsers do not fire click for Enter/
+     Space on a span, so they were dead by keyboard and focus wandered on.
+     Activate them like real buttons. Capture-phase handlers that already
+     handle a specific control stop propagation before this bubble listener. */
+  document.addEventListener("keydown", function (e) {
+    if (e.repeat || (e.key !== "Enter" && e.key !== " ")) return;
+    var el = e.target && e.target.closest ? e.target.closest('[role="button"][tabindex]') : null;
+    if (!el || /^(BUTTON|INPUT|SELECT|TEXTAREA|A)$/.test(el.tagName)) return;
+    if (el.getAttribute("aria-disabled") === "true") return;
+    e.preventDefault();
+    el.click();
+  });
 
   render();
   syncCoinsNow();
