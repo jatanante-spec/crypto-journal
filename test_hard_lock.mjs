@@ -102,8 +102,10 @@ check(appSrc.includes('BIAS UNAVAILABLE') && !appSrc.includes('price * 1.05'),
   'weekly bias is unavailable, never invented from price ±5%');
 check(!appSrc.includes('id: "example-1"'),
   'fresh journal has no example open trade reading as a real holding');
-check(appSrc.includes('Sample/stale prices — Fetch first'),
-  'set-target hint warns under sample/stale prices');
+/* TRUST-1 superseded the repeated set-target hint with one stale banner. */
+check(appSrc.includes('Fetch before trusting Stop, Target or P/L') &&
+  !appSrc.includes('Sample/stale prices — Fetch first'),
+  'single stale banner warns under sample/stale prices');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
