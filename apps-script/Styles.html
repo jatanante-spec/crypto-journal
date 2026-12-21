@@ -12113,5 +12113,42 @@ p.ns-mut{margin:6px 0}
 .tip-btn{padding:10px}
 .train-mini{padding:10px 14px}
 .triage-whisper-c-icon{padding:10px 12px}
+
+/* POLISH-1 · bundle B: Market accordion, phone sticky verdict/Fetch bar,
+   desktop width, calmer secondary text. Presentation only. */
+/* Market accordion: vertical sections instead of horizontal swipe */
+.market-accordion .market-hybrid-swipe{display:flex;flex-direction:column;overflow:visible;gap:8px;padding-bottom:0}
+.market-accordion .market-hybrid-card{width:auto;min-width:0;max-width:none}
+.market-accordion .market-hybrid-header{width:100%;font:inherit;color:inherit;text-align:left;border:0;border-bottom:1px solid #22304a;min-height:48px;gap:10px}
+.market-accordion .market-hybrid-header:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.market-hybrid-summary{margin-left:auto;font-size:12.5px;color:#a7b4cf;white-space:nowrap}
+.market-accordion .market-hybrid-body[hidden]{display:none}
+.market-accordion .market-hybrid-body.open{max-height:none}
+.market-accordion .market-hybrid-title{font-size:13px}
+/* Sticky verdict + Fetch: phone only, pinned under the section rail */
+.polish-sticky-bar{display:none}
+@media(max-width:760px){
+  .polish-sticky-bar{display:flex;align-items:center;gap:10px;position:sticky;top:var(--polish-sticky-top,120px);z-index:11;margin:8px 0;padding:7px 10px;padding-bottom:calc(7px + env(safe-area-inset-bottom,0px)*0);border:1px solid var(--line);border-radius:10px;background:rgba(11,18,32,.97);backdrop-filter:blur(8px)}
+  .polish-sticky-bar .cd-verdict{font-size:15px}
+  .polish-sticky-coin{font-size:12.5px;color:#a7b4cf}
+  .polish-sticky-fetch{margin-left:auto;min-height:44px;padding:8px 18px}
+}
+/* Calmer cards + larger, clearer secondary text (modest, density kept) */
+.muted,.cd-small,.coin-hint{font-size:12.5px!important;color:#a7b4cf}
+.cd-decision small{font-size:12.5px;color:#a7b4cf}
+.sizer-screen,.market-screen{gap:10px}
+.cd-more{gap:10px}
+/* Desktop uses the width */
+@media(min-width:1024px){
+  body:not(.training) .sizer-screen,body:not(.training) .market-screen{max-width:920px!important}
+  .journal-screen,.manual-screen{max-width:920px}
+}
+@media(min-width:1180px){
+  body:not(.training) .sizer-screen,body:not(.training) .market-screen{max-width:1100px!important}
+  .cd-more{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .cd-more-foot{grid-column:1/-1}
+  .market-accordion .market-hybrid-swipe{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+  .market-accordion .market-hybrid-tabs{grid-column:1/-1}
+}
 </style>
 <script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a53cc465dbd5db2b',t:'MTc5MzU1NTY5Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a53cc465dbd5db2b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>
