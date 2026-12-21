@@ -676,14 +676,65 @@
       '#cj-supabase-dev-auth .cj-status{min-height:23px;margin-top:12px;color:#f2c86d;white-space:pre-wrap}' +
       '#cj-supabase-dev-auth .cj-small{font-size:12px;color:#849497;margin-top:14px}' +
       '</style>' +
-      '<div class="cj-card"><h2>Crypto Journal</h2>' +
+      '<div class="cj-card"><h2 id="cj-sb-title">Crypto Journal</h2>' +
       '<p>Sign in with your own Supabase account, or create one for this development Journal.</p>' +
-      '<label>Email</label><input id="cj-sb-email" type="email" autocomplete="username" placeholder="you@example.com">' +
-      '<label>Password</label><input id="cj-sb-password" type="password" autocomplete="current-password">' +
+      '<label for="cj-sb-email">Email</label><input id="cj-sb-email" type="email" autocomplete="username" placeholder="you@example.com">' +
+      '<label for="cj-sb-password">Password</label><input id="cj-sb-password" type="password" autocomplete="current-password">' +
       '<div class="cj-actions"><button id="cj-sb-signin">Sign in</button><button id="cj-sb-signup" class="cj-secondary">Create account</button></div>' +
-      '<div id="cj-sb-status" class="cj-status"></div>' +
+      '<div id="cj-sb-status" class="cj-status" role="status" aria-live="polite"></div>' +
       '<div class="cj-small">This development site uses the configured public Supabase key behind the scenes. It is safe for a browser client; never use a service-role key. Your Journal, Saved Plans and coin preferences remain separated by your Supabase account.</div></div>';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-labelledby', 'cj-sb-title');
     document.body.appendChild(root);
+    /* HARD-LOCK-1 · Signed out means signed out (John's choice, as for ReelRoom):
+       everything behind the sign-in card is inert and hidden from assistive tech,
+       keyboard focus is trapped in the card, and app key handlers never see keys
+       typed here. New top-level nodes (the app renders after this runtime, and
+       the install button is appended later) are locked as they appear. */
+    window.CJ_SIGNED_OUT = true;
+    function lockNode(node) {
+      if (!node || node === root || node.nodeType !== 1) return;
+      try { node.inert = true; } catch (_) {}
+      if (node.setAttribute) {
+        node.setAttribute('inert', '');
+        node.setAttribute('aria-hidden', 'true');
+      }
+    }
+    function lockBackground() {
+      var kids = document.body && document.body.children;
+      if (!kids) return;
+      for (var i = 0; i < kids.length; i++) lockNode(kids[i]);
+    }
+    lockBackground();
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      new MutationObserver(lockBackground).observe(document.body, { childList: true });
+    }
+    if (document.addEventListener) document.addEventListener('keydown', function (event) {
+      /* Capture phase, registered before the app script loads: stop app
+         shortcuts/dialog handlers from acting on keys meant for sign-in. */
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') { event.preventDefault(); return; }
+      if (event.key !== 'Tab') return;
+      var focusable = root.querySelectorAll
+        ? Array.prototype.slice.call(root.querySelectorAll('input, button'))
+            .filter(function (el) { return !el.disabled; })
+        : [];
+      if (!focusable.length) { event.preventDefault(); return; }
+      var first = focusable[0], last = focusable[focusable.length - 1];
+      var active = document.activeElement;
+      if (event.shiftKey && (active === first || focusable.indexOf(active) < 0)) {
+        event.preventDefault(); last.focus();
+      } else if (!event.shiftKey && (active === last || focusable.indexOf(active) < 0)) {
+        event.preventDefault(); first.focus();
+      }
+    }, true);
+    if (document.addEventListener) document.addEventListener('focusin', function (event) {
+      if (root.contains && !root.contains(event.target)) {
+        var email = document.getElementById('cj-sb-email');
+        if (email && email.focus) email.focus();
+      }
+    }, true);
     var emailInput = document.getElementById('cj-sb-email');
     var passwordInput = document.getElementById('cj-sb-password');
     var status = document.getElementById('cj-sb-status');
@@ -727,6 +778,7 @@
     passwordInput.addEventListener('keydown', function (event) {
       if (event.key === 'Enter') authenticate('signin');
     });
+    if (emailInput && emailInput.focus) emailInput.focus();
   }
 
   function showSignedInBadge() {
