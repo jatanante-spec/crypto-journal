@@ -22,7 +22,7 @@ check(/go: "NO-GO"/.test(app), 'NO-GO verdict itself kept');
 check(app.includes('Fetch before trusting Stop, Target or P/L'), 'banner carries the safety line');
 
 /* ---- 2. version marker + What's new, single source ---- */
-check((runtime.match(/window\.CJ_VERSION = 'v3 · 21 Dec 2026'/g) || []).length === 1,
+check((runtime.match(/window\.CJ_VERSION = 'v4 · 21 Dec 2026'/g) || []).length === 1,
   'version constant defined once in runtime');
 check(runtime.includes("window.CJ_VERSION + '</p>'"), 'version shown on sign-in card');
 check(app.includes('window.CJ_VERSION'), 'app reads the same version constant');
