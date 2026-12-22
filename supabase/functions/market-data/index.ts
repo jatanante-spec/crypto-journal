@@ -8,7 +8,9 @@
  * Price-only hourly data never supplies an invented hourly ATR.
  * Hourly volume is overlaid from Coinbase for the same hours when available (CLIMATE-PLUS-1).
  *
- * This file is development-only. It does not read or write journal state.
+ * This file is development-only. User operations do not read or write journal
+ * state. The v7 cronRefreshV1 operation (service-role bearer only) reads coin
+ * lists and writes public.market_snapshots; it never writes legacy_state.
  * Supabase Auth/JWT verification remains enabled at deployment time.
  */
 
@@ -1047,6 +1049,416 @@ async function batchQuotesV1(coins, vs) {
   return { version: 1, quotes: quotes, missing: missing, at: new Date().toISOString() };
 }
 
+
+/**
+ * SERVER-CACHE-1 (v7) · background Scout refresh, invoked by Supabase Cron
+ * (pg_cron + pg_net) every 5 minutes. Accepted ONLY with the service-role
+ * bearer token; a regular user JWT is rejected for this operation even
+ * though platform verify_jwt stays on for every operation.
+ *
+ * Each run: batch-price every saved coin (1 CoinGecko call per 50), then
+ * refresh evidence for ~4 oldest/priority coins (open trades, watching
+ * plans, favourites first). Quote upserts never touch evidence columns and
+ * evidence upserts never touch quote columns, so price freshness and
+ * evidence freshness stay honestly separate. A singleton lease prevents
+ * overlapping runs; a provider 429 persists a cooldown instead of
+ * hammering. Setup: supabase/SERVER_CACHE_SETUP.md.
+ */
+const CRON_CATALOG_IDS = { SOL:"solana",ETH:"ethereum",BTC:"bitcoin",XRP:"ripple",ADA:"cardano",AVAX:"avalanche-2",LINK:"chainlink",DOGE:"dogecoin",DOT:"polkadot",MATIC:"matic-network",ATOM:"cosmos",LTC:"litecoin",MANA:"decentraland",SAND:"the-sandbox",UNI:"uniswap",AAVE:"aave",NEAR:"near",APT:"aptos",ARB:"arbitrum",OP:"optimism",INJ:"injective-protocol",FET:"fetch-ai",RENDER:"render-token",TON:"the-open-network",SUI:"sui",SEI:"sei-network",IMX:"immutable-x",GRT:"the-graph",FIL:"filecoin",ALGO:"algorand",XLM:"stellar",HBAR:"hedera-hashgraph",VET:"vechain",PEPE:"pepe",SHIB:"shiba-inu",WIF:"dogwifcoin",BONK:"bonk" };
+const CRON_MAX_USERS = 20;
+const CRON_MAX_COINS_PER_USER = 120;
+const CRON_EVIDENCE_PER_RUN = 4;
+const CRON_EVIDENCE_DUE_MS = 50 * 60 * 1000;
+const CRON_CLOSES_STALE_MS = 20 * 3600 * 1000;
+const CRON_COOLDOWN_MS = 15 * 60 * 1000;
+const CRON_LEASE_MS = 4 * 60 * 1000;
+const CRON_TIME_BUDGET_MS = 100 * 1000;
+
+function cronAuthOk(authHeader, serviceKey) {
+  const key = String(serviceKey || "");
+  if (!key) return false;
+  const match = /^Bearer\s+(.+)$/i.exec(String(authHeader || "").trim());
+  if (!match) return false;
+  const presented = match[1].trim();
+  let diff = presented.length ^ key.length;
+  const n = Math.max(presented.length, key.length);
+  for (let i = 0; i < n; i++) {
+    diff |= (presented.charCodeAt(i % presented.length) || 0) ^ (key.charCodeAt(i % key.length) || 0);
+  }
+  return diff === 0;
+}
+
+function cronCleanTicker(value) {
+  const t = String(value || "").toUpperCase().trim();
+  return /^[A-Z0-9]{2,12}$/.test(t) ? t : "";
+}
+function cronCleanCoinId(value) {
+  const id = String(value || "").toLowerCase().trim();
+  return /^[a-z0-9-]{2,60}$/.test(id) ? id : "";
+}
+function cronCleanVs(value) {
+  const vs = String(value || "gbp").toLowerCase();
+  return /^(gbp|usd|eur)$/.test(vs) ? vs : "gbp";
+}
+
+/* Pure: union every server-visible coin source into per-user universes.
+   Priority: 0 open trade, 1 watching plan, 2 favourite, 3 saved/other. */
+function cronCoinUniverse(input) {
+  const src = input || {};
+  const users = {};
+  function user(id) {
+    if (!id) return null;
+    if (!users[id]) users[id] = { userId: id, coins: {} };
+    return users[id];
+  }
+  function add(userId, ticker, coinId, vs, priority) {
+    const u = user(userId), t = cronCleanTicker(ticker);
+    if (!u || !t) return;
+    const id = cronCleanCoinId(coinId) || CRON_CATALOG_IDS[t] || "";
+    if (!id) return;
+    const existing = u.coins[t];
+    if (!existing) {
+      u.coins[t] = { ticker: t, id: id, vs: cronCleanVs(vs), priority: priority };
+    } else {
+      if (priority < existing.priority) existing.priority = priority;
+      if (coinId && cronCleanCoinId(coinId)) existing.id = cronCleanCoinId(coinId);
+    }
+  }
+  (src.settingsRows || []).forEach((row) => {
+    const settings = (row && row.settings) || {};
+    const vs = settings.vsCurrency || "gbp";
+    const custom = {};
+    (Array.isArray(settings.customCoins) ? settings.customCoins : []).forEach((c) => {
+      if (c && c.ticker) custom[cronCleanTicker(c.ticker)] = c;
+    });
+    (Array.isArray(settings.coinLibrary) ? settings.coinLibrary : []).forEach((t) => {
+      const c = custom[cronCleanTicker(t)] || {};
+      add(row.user_id, t, c.id || c.coinId, c.vs || vs, 3);
+    });
+    (Array.isArray(settings.watchlist) ? settings.watchlist : []).forEach((t) => {
+      const c = custom[cronCleanTicker(t)] || {};
+      add(row.user_id, t, c.id || c.coinId, c.vs || vs, 2);
+    });
+    Object.keys(custom).forEach((t) => add(row.user_id, t, custom[t].id || custom[t].coinId, custom[t].vs || vs, 3));
+    if (settings.coinTicker) add(row.user_id, settings.coinTicker, settings.coinId, vs, 3);
+  });
+  (src.coinRows || []).forEach((row) => {
+    if (!row || row.is_archived) return;
+    add(row.user_id, row.ticker, row.coin_id, row.vs_currency, row.is_favourite ? 2 : 3);
+  });
+  (src.planRows || []).forEach((row) => {
+    if (!row) return;
+    const status = String(row.status || "WATCHING").toUpperCase();
+    if (["CONVERTED", "CLOSED", "DONE", "CANCELLED", "CANCELED"].indexOf(status) >= 0) return;
+    add(row.user_id, row.coin, row.coin_id, row.vs_currency, 1);
+  });
+  (src.tradeRows || []).forEach((row) => {
+    if (!row || row.exit_price != null) return;
+    add(row.user_id, row.coin, row.coin_id, row.vs_currency, 0);
+  });
+  return Object.keys(users).sort().slice(0, CRON_MAX_USERS).map((id) => {
+    const coins = Object.keys(users[id].coins).map((t) => users[id].coins[t])
+      .sort((a, b) => a.priority - b.priority || a.ticker.localeCompare(b.ticker))
+      .slice(0, CRON_MAX_COINS_PER_USER);
+    return { userId: id, coins: coins };
+  }).filter((u) => u.coins.length);
+}
+
+/* Pure: evidence rotation. Due coins (missing or older than the due window)
+   go first by priority then age; otherwise oldest first, so priority coins
+   cannot starve the rest. Coins inside their retry wait are skipped. */
+function cronSelectEvidence(candidates, nowMs, limit) {
+  const now = Number(nowMs) || Date.now();
+  const ready = (candidates || []).filter((c) => {
+    const retry = c && c.nextRetryAt ? Date.parse(c.nextRetryAt) : NaN;
+    return !(isFinite(retry) && retry > now);
+  });
+  function evidenceMs(c) {
+    const at = c && c.evidenceAt ? Date.parse(c.evidenceAt) : NaN;
+    return isFinite(at) ? at : 0;
+  }
+  function due(c) { return evidenceMs(c) === 0 || now - evidenceMs(c) >= CRON_EVIDENCE_DUE_MS; }
+  ready.sort((a, b) => {
+    const da = due(a) ? 0 : 1, db = due(b) ? 0 : 1;
+    if (da !== db) return da - db;
+    if (da === 0 && a.priority !== b.priority) return a.priority - b.priority;
+    if (evidenceMs(a) !== evidenceMs(b)) return evidenceMs(a) - evidenceMs(b);
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return String(a.ticker).localeCompare(String(b.ticker));
+  });
+  return ready.slice(0, Math.max(0, Number(limit) || CRON_EVIDENCE_PER_RUN));
+}
+
+/* Pure: persisted provider cooldown decision. */
+function cronCooldownDecision(state, nowMs, rateLimited) {
+  const now = Number(nowMs) || Date.now();
+  const until = state && state.cooldown_until ? Date.parse(state.cooldown_until) : NaN;
+  if (rateLimited) return { cooling: true, cooldownUntil: new Date(now + CRON_COOLDOWN_MS).toISOString() };
+  if (isFinite(until) && until > now) return { cooling: true, cooldownUntil: new Date(until).toISOString() };
+  return { cooling: false, cooldownUntil: null };
+}
+
+function cronEnv() {
+  return {
+    url: String(Deno.env.get("SUPABASE_URL") || "").replace(/\/+$/, ""),
+    serviceKey: String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || ""),
+  };
+}
+
+async function sbRest(env, path, options) {
+  const opts = options || {};
+  const headers = {
+    apikey: env.serviceKey,
+    Authorization: "Bearer " + env.serviceKey,
+    Accept: "application/json",
+  };
+  if (opts.body) headers["Content-Type"] = "application/json";
+  if (opts.prefer) headers.Prefer = opts.prefer;
+  const res = await fetch(env.url + "/rest/v1" + path, {
+    method: opts.method || "GET",
+    headers: headers,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    signal: AbortSignal.timeout(10000),
+  });
+  const text = await res.text();
+  let body = null;
+  try { body = text ? JSON.parse(text) : null; } catch (_) { body = text; }
+  if (!res.ok) {
+    const detail = body && (body.message || body.error || body.hint) ? String(body.message || body.error || body.hint) : String(text || "").slice(0, 160);
+    const err = new Error("Supabase REST " + res.status + " " + path.split("?")[0] + ": " + detail);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+function cronIsMissingTable(err) {
+  const msg = String((err && err.message) || err || "");
+  return /market_snapshots|market_refresh_state|PGRST205|schema cache|does not exist/i.test(msg) && /404|PGRST205|does not exist|schema cache/i.test(msg);
+}
+
+async function cronClaimLease(env, token) {
+  const nowIso = new Date().toISOString();
+  const untilIso = new Date(Date.now() + CRON_LEASE_MS).toISOString();
+  const filter = "id=eq.1&or=" + encodeURIComponent("(lease_until.is.null,lease_until.lt." + nowIso + ")");
+  const rows = await sbRest(env, "/market_refresh_state?" + filter, {
+    method: "PATCH",
+    prefer: "return=representation",
+    body: { lease_until: untilIso, lease_token: token, last_run_at: nowIso, last_status: "running" },
+  });
+  return Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+}
+
+async function cronFinishLease(env, token, status, summary, cooldownUntil) {
+  try {
+    await sbRest(env, "/market_refresh_state?id=eq.1&lease_token=" + encodeURIComponent("eq." + token), {
+      method: "PATCH",
+      prefer: "return=minimal",
+      body: {
+        lease_until: null,
+        lease_token: null,
+        cooldown_until: cooldownUntil || null,
+        last_status: status,
+        last_summary: summary || {},
+      },
+    });
+  } catch (err) {
+    console.warn("cronRefreshV1 lease release failed: " + err.message);
+  }
+}
+
+async function cronRefreshV1() {
+  const started = Date.now();
+  const env = cronEnv();
+  if (!env.url || !env.serviceKey) {
+    return { status: 503, summary: { ok: false, error: "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not injected into the function." } };
+  }
+  const token = crypto.randomUUID();
+  let claimed = null;
+  try {
+    claimed = await cronClaimLease(env, token);
+  } catch (err) {
+    if (cronIsMissingTable(err)) {
+      return { status: 503, summary: { ok: false, error: "Server-cache tables missing; apply the v7 migration first.", detail: err.message } };
+    }
+    throw err;
+  }
+  if (!claimed) {
+    return { status: 200, summary: { ok: true, skipped: "overlap", at: new Date().toISOString() } };
+  }
+  const summary = { ok: true, users: 0, coins: 0, quotesUpdated: 0, quotesMissing: 0, evidenceUpdated: 0, evidenceFailed: 0, at: new Date().toISOString() };
+  let cooldownUntil = null;
+  try {
+    const cooldown = cronCooldownDecision(claimed, Date.now(), false);
+    if (cooldown.cooling) {
+      summary.skipped = "provider-cooldown";
+      summary.cooldownUntil = cooldown.cooldownUntil;
+      await cronFinishLease(env, token, "cooldown", summary, cooldown.cooldownUntil);
+      return { status: 200, summary: summary };
+    }
+    const reads = await Promise.all([
+      sbRest(env, "/user_settings?select=user_id,settings&order=updated_at.desc&limit=" + CRON_MAX_USERS),
+      sbRest(env, "/coin_library?select=user_id,ticker,coin_id,vs_currency,is_favourite,is_archived&limit=5000"),
+      sbRest(env, "/journal_trades?select=user_id,coin,exit_price&exit_price=is.null&limit=1000"),
+      sbRest(env, "/saved_plans?select=user_id,coin,coin_id,vs_currency,status&limit=1000"),
+      sbRest(env, "/market_snapshots?select=user_id,ticker,coin_id,quote_at,evidence_at,hourly_bar_at,status,next_retry_at,closes_at:evidence->>closesAt,closes:evidence->closes&limit=5000"),
+    ]);
+    const universe = cronCoinUniverse({
+      settingsRows: reads[0] || [], coinRows: reads[1] || [],
+      tradeRows: reads[2] || [], planRows: reads[3] || [],
+    });
+    const snapshots = {};
+    (reads[4] || []).forEach((row) => { snapshots[row.user_id + "|" + row.ticker] = row; });
+    summary.users = universe.length;
+    summary.coins = universe.reduce((n, u) => n + u.coins.length, 0);
+    if (!summary.coins) {
+      await cronFinishLease(env, token, "empty", summary, null);
+      return { status: 200, summary: summary };
+    }
+
+    /* Batch prices: dedupe identical coins across users, one call per 50. */
+    const wantedByKey = {};
+    universe.forEach((u) => u.coins.forEach((c) => { wantedByKey[c.vs + "|" + c.id] = c; }));
+    const byVs = {};
+    Object.keys(wantedByKey).forEach((k) => {
+      const c = wantedByKey[k];
+      if (!byVs[c.vs]) byVs[c.vs] = [];
+      byVs[c.vs].push({ id: c.id, ticker: c.ticker });
+    });
+    const quoteByKey = {};
+    for (const vs of Object.keys(byVs)) {
+      const result = await batchQuotesV1(byVs[vs], vs);
+      (result.quotes || []).forEach((q) => { quoteByKey[vs + "|" + q.id] = Object.assign({}, q, { vs: vs, at: result.at }); });
+    }
+    const quoteRows = [], missingRows = [];
+    universe.forEach((u) => u.coins.forEach((c) => {
+      const q = quoteByKey[c.vs + "|" + c.id];
+      if (q) {
+        quoteRows.push({
+          user_id: u.userId, ticker: c.ticker, coin_id: c.id,
+          quote: { price: q.price, high24h: q.high24h, low24h: q.low24h, change24h: q.change24h, change7d: q.change7d, change14d: q.change14d, change30d: q.change30d, source: q.source, vs: c.vs },
+          quote_at: q.at, status: "ok", error: null, next_retry_at: null,
+        });
+      } else {
+        missingRows.push({
+          user_id: u.userId, ticker: c.ticker, coin_id: c.id,
+          status: "quote_missing", error: "Batch quote missing for " + c.id,
+          next_retry_at: new Date(Date.now() + CRON_COOLDOWN_MS).toISOString(),
+        });
+      }
+    }));
+    if (quoteRows.length) {
+      await sbRest(env, "/market_snapshots?on_conflict=user_id,ticker", {
+        method: "POST", prefer: "resolution=merge-duplicates,return=minimal", body: quoteRows,
+      });
+    }
+    if (missingRows.length) {
+      await sbRest(env, "/market_snapshots?on_conflict=user_id,ticker", {
+        method: "POST", prefer: "resolution=merge-duplicates,return=minimal", body: missingRows,
+      });
+    }
+    summary.quotesUpdated = quoteRows.length;
+    summary.quotesMissing = missingRows.length;
+
+    /* Evidence slice: hourly pack, daily closes only when stale/missing. */
+    const candidates = [];
+    universe.forEach((u) => u.coins.forEach((c) => {
+      const snap = snapshots[u.userId + "|" + c.ticker] || {};
+      candidates.push({
+        userId: u.userId, ticker: c.ticker, id: c.id, vs: c.vs, priority: c.priority,
+        evidenceAt: snap.evidence_at || null, nextRetryAt: snap.next_retry_at || null,
+        closesAt: snap.closes_at || null, previousCloses: Array.isArray(snap.closes) ? snap.closes : null,
+      });
+    }));
+    const slice = cronSelectEvidence(candidates, Date.now(), CRON_EVIDENCE_PER_RUN);
+    for (const c of slice) {
+      if (Date.now() - started > CRON_TIME_BUDGET_MS) { summary.evidenceSkipped = (summary.evidenceSkipped || 0) + 1; continue; }
+      const closesAtMs = c.closesAt ? Date.parse(c.closesAt) : NaN;
+      const needCloses = !isFinite(closesAtMs) || Date.now() - closesAtMs >= CRON_CLOSES_STALE_MS;
+      try {
+        const settled = await Promise.allSettled([
+          fetchHourlyPack(c.id, c.vs, c.ticker, true),
+          needCloses ? fetchDailyCloses(c.id, c.vs, c.ticker) : Promise.resolve(null),
+        ]);
+        if (settled[0].status === "rejected") throw settled[0].reason;
+        const pack = settled[0].value;
+        if (!pack || !Array.isArray(pack.closes) || pack.closes.length < 15 || !pack.feed || pack.feed.status === "UNAVAILABLE") {
+          throw new Error("Hourly evidence unavailable for " + c.ticker);
+        }
+        let closes = c.previousCloses || null, closesAt = c.closesAt || null;
+        if (needCloses) {
+          if (settled[1].status === "rejected") throw settled[1].reason;
+          closes = settled[1].value;
+          if (!Array.isArray(closes) || closes.length < 14) throw new Error("Daily closes unavailable for " + c.ticker);
+          closesAt = new Date().toISOString();
+        }
+        const evidence = {
+          version: 1,
+          closes: closes, closesAt: closesAt,
+          hourly: (pack.closes || []).slice(-168),
+          hourlyVolumes: (pack.volumes || []).slice(-168),
+          hourlyAts: (pack.ats || []).slice(-168),
+          hourlyOhlc: (pack.ohlc || []).slice(-168),
+          atrHourly: Number(pack.atrHourly) || 0,
+          atrDataVersion: 2,
+          hourTrendSupport: pack.trendSupport || null,
+          hourlyFeed: pack.feed || null,
+          swing4h: pack.swing4h || null,
+          source: (pack.feed && pack.feed.source) || "Server cache",
+        };
+        await sbRest(env, "/market_snapshots?on_conflict=user_id,ticker", {
+          method: "POST", prefer: "resolution=merge-duplicates,return=minimal",
+          body: [{
+            user_id: c.userId, ticker: c.ticker, coin_id: c.id,
+            evidence: evidence, evidence_at: new Date().toISOString(),
+            hourly_bar_at: evidence.hourlyAts.length ? evidence.hourlyAts[evidence.hourlyAts.length - 1] : null,
+            status: "ok", error: null, next_retry_at: null,
+          }],
+        });
+        summary.evidenceUpdated++;
+      } catch (err) {
+        summary.evidenceFailed++;
+        const rateLimited = isRateLimitErr_(err);
+        try {
+          await sbRest(env, "/market_snapshots?on_conflict=user_id,ticker", {
+            method: "POST", prefer: "resolution=merge-duplicates,return=minimal",
+            body: [{
+              user_id: c.userId, ticker: c.ticker, coin_id: c.id,
+              status: rateLimited ? "rate_limited" : "evidence_failed",
+              error: String((err && err.message) || err).slice(0, 300),
+              next_retry_at: new Date(Date.now() + CRON_COOLDOWN_MS).toISOString(),
+            }],
+          });
+        } catch (_) { /* status write is best effort; summary still reports */ }
+        if (rateLimited) {
+          cooldownUntil = cronCooldownDecision(null, Date.now(), true).cooldownUntil;
+          summary.cooldownUntil = cooldownUntil;
+          break;
+        }
+      }
+    }
+    summary.durationMs = Date.now() - started;
+    await cronFinishLease(env, token, cooldownUntil ? "cooldown" : "ok", summary, cooldownUntil);
+    return { status: 200, summary: summary };
+  } catch (err) {
+    if (isRateLimitErr_(err)) {
+      cooldownUntil = cronCooldownDecision(null, Date.now(), true).cooldownUntil;
+      summary.ok = false;
+      summary.error = "Provider rate limit; cooling down.";
+      summary.cooldownUntil = cooldownUntil;
+      await cronFinishLease(env, token, "cooldown", summary, cooldownUntil);
+      return { status: 200, summary: summary };
+    }
+    summary.ok = false;
+    summary.error = String((err && err.message) || err).slice(0, 300);
+    await cronFinishLease(env, token, "failed", summary, null);
+    if (cronIsMissingTable(err)) {
+      return { status: 503, summary: { ok: false, error: "Server-cache tables missing; apply the v7 migration first.", detail: summary.error } };
+    }
+    return { status: 500, summary: summary };
+  }
+}
+
 async function dispatchMarket(operation, args) {
   if (operation === "searchCoins") {
     const query = cleanText(Array.isArray(args) ? args[0] : "", "", 80);
@@ -1067,6 +1479,13 @@ Deno.serve(async (request) => {
     const body = await request.json();
     const operation = cleanText(body && body.operation, "", 40);
     const args = body && Array.isArray(body.args) ? body.args : [];
+    if (operation === "cronRefreshV1") {
+      if (!cronAuthOk(request.headers.get("authorization"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"))) {
+        return jsonResponse({ ok: false, error: "cronRefreshV1 requires the service role." }, 401);
+      }
+      const cron = await cronRefreshV1();
+      return jsonResponse({ ok: cron.summary.ok !== false, result: cron.summary }, cron.status);
+    }
     const result = await dispatchMarket(operation, args);
     return jsonResponse({ ok: true, result: result });
   } catch (error) {
