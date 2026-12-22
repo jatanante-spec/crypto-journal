@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v6 · 22 Dec 2026';
+  window.CJ_VERSION = 'v7 · 22 Dec 2026';
 
   var PROJECT_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
   var MARKET_FUNCTION_PATH = '/functions/v1/market-data';
@@ -617,6 +617,15 @@
     };
   }
 
+  /* SERVER-CACHE-1 (v7) · read own server-cache snapshots (RLS select-own).
+     Missing table / not set up yet rejects, and the app feature-detects that
+     and keeps the phone-side queue. Read-only: no client writes exist. */
+  async function loadMarketSnapshots() {
+    var userId = currentUserId();
+    var rows = await request('/rest/v1/market_snapshots?select=ticker,coin_id,quote,quote_at,evidence,evidence_at,hourly_bar_at,status,error,next_retry_at,updated_at&user_id=' + eq(userId) + '&order=' + inOrder('quote_at.desc.nullslast') + '&limit=200');
+    return { version: 1, rows: arrayOrEmpty(rows) };
+  }
+
   async function dispatch(method, args) {
     if (!session || !session.access_token) {
       throw new Error('Sign in to load data and fetch prices.');
@@ -625,6 +634,7 @@
     if (method === 'saveJournalState') return saveJournalState(args[0] || {});
     if (method === 'deleteSavedPlan') return deleteSavedPlan(args[0]);
     if (method === 'syncCoinLibrary') return syncCoinLibrary(args[0] || {});
+    if (method === 'loadMarketSnapshots') return loadMarketSnapshots();
     if (method === 'searchCoins' || method === 'peekLive' || method === 'fetchLive' || method === 'batchQuotesV1') {
       return callMarketFunction(method, args);
     }

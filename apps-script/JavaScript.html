@@ -1055,6 +1055,7 @@
     }
     book.market.scoutPeekStatus='success';
     book.market.scoutPeekStatusAt=new Date().toISOString();
+    book.market.evidenceAt=book.market.lastFetchedAt; /* SERVER-CACHE-1: phone evidence time, so older snapshots cannot overwrite it */
     if (pair.ticker === state.settings.coinTicker) {
       state.market = Object.assign({}, book.market);
       state.closes = book.closes.slice();
@@ -1413,11 +1414,11 @@
   }
 
   function marketFreshness() {
-    var at = state.market && state.market.lastFetchedAt;
+    var at = state.market && effectiveQuoteIso(state.market);
     if (!at) return { kind: "sample", label: "sample - tap Fetch", stale: true };
     var age = Date.now() - new Date(at).getTime();
     if (!(age >= 0) || isNaN(age)) return { kind: "sample", label: "sample - tap Fetch", stale: true };
-    var src = state.market.source || "CoinGecko";
+    var src = (state.market.quoteAt && state.market.quoteAt > (state.market.lastFetchedAt || '') ? state.market.quoteSource : state.market.source) || "CoinGecko";
     var label = src + " · " + ageLabel(age);
     if (age >= STALE_MS) return { kind: "stale", label: label + " · stale", stale: true };
     return { kind: "live", label: label, stale: false };
@@ -2023,6 +2024,7 @@
         } finally {
           pullInFlight = false;
           if(epoch===pullEpoch){smartAccountReady=true;smartScheduleReconcile();}
+          maybeLoadMarketSnapshots();
           maybeRefreshLive();
         }
       })
@@ -12839,8 +12841,12 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("22 Dec 2026 — Background refresh (v7)",
+          "<p class=\"update-when\">Latest. Scout freshness — no gate, sizing or journal rule changed.</p>" +
+          "<p>Scout can now refresh on the server every 5 minutes while the app is closed: all saved coins are priced in one batched call, and deep evidence rotates through in priority order (open trades, watching plans and favourites first). Open the app and Scout shows <b>Background refresh · Xm ago</b> with verdicts already ready.</p>" +
+          "<p>Price time and evidence time stay separate, so a fresh price never makes a verdict ready on its own. This needs the one-time server setup to be completed before it switches on; until then, and whenever the server cache is unavailable, the existing phone-side refresh works exactly as before.</p>", true) +
         manualSec("22 Dec 2026 — Fast prices first (v6)",
-          "<p class=\"update-when\">Latest. Scout refresh speed — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Scout refresh speed — no gate, sizing or journal rule changed.</p>" +
           "<p>Refreshing Scout now prices every coin in one batched call first, so prices land in seconds, then the deep evidence pass runs behind them in the same priority order. A fresh batch price never makes a verdict ready: rows say <b>Price fresh · evidence queued</b> and cues stay withheld until that coin's evidence lands.</p>" +
           "<p>Each coin's evidence calls now run in parallel with timeouts, daily closes are reused for 12 hours instead of refetched, progress counts add up, and the progress card shows an ETA from the current pace. If the batch call is unavailable, refresh falls back to the old one-by-one path.</p>", true) +
         manualSec("22 Dec 2026 — Soft Modern (v5)",
@@ -13406,7 +13412,7 @@
      persisted, and none of it touches trading, sizing, risk or verdicts. */
   var triageEdit=false,triageRemoved=null,triageExpanded='';
   function triageBook(ticker){return ticker===state.settings.coinTicker?{market:state.market,closes:state.closes,hourly:state.hourly,hourlyAts:state.hourlyAts,hourlyVolumes:state.hourlyVolumes,sizer:state.sizer}:state.books&&state.books[ticker]||{market:{},closes:[],hourly:[],hourlyAts:[],hourlyVolumes:[],sizer:{}};}
-  function triageFreshness(book){var m=book.market||{},at=Date.parse(m.lastFetchedAt),age=Date.now()-at,status=String(m.scoutPeekStatus||''),failed=status==='failed',pending=status==='pending';return {stale:failed||pending||!(Number(m.price)>0)||!isFinite(at)||age<0||age>=STALE_MS,age:age,label:failed?'Refresh failed · cached data withheld':pending?'Refresh pending · cached data withheld':!isFinite(at)||!(Number(m.price)>0)?'Not fetched':age<0?'Invalid timestamp':age>=STALE_MS?'Stale '+ageLabel(age):ageLabel(age)};}
+  function triageFreshness(book){var m=book.market||{},at=effectiveQuoteMs(m)||NaN,age=Date.now()-at,status=String(m.scoutPeekStatus||''),failed=status==='failed',pending=status==='pending';return {stale:failed||pending||!(Number(m.price)>0)||!isFinite(at)||age<0||age>=STALE_MS,age:age,label:failed?'Refresh failed · cached data withheld':pending?'Refresh pending · cached data withheld':!isFinite(at)||!(Number(m.price)>0)?'Not fetched':age<0?'Invalid timestamp':age>=STALE_MS?'Stale '+ageLabel(age):ageLabel(age)};}
   /* SC1 \u2014 Scout's early warning, in the Timing gate's own words. The position words are the labels Market
      already computes, and the figure is the gate's dip level. Nothing here decides a buy: ticket, account and
      plan gates still run in Market on their own, and no coin is fetched to fill this in. */
@@ -13451,7 +13457,7 @@
   function bookRecentHigh(book){ var m=(book&&book.market)||{}; var high=Number(m.high24h)||0; var closes=(book&&book.closes)||[]; var from=Math.max(0,closes.length-16); for(var i=from;i<closes.length;i++){var c=Number(closes[i]); if(c>high)high=c;} return high; }
   function targetAboveRecentAt(high,target){ var t=Number(target); if(!(high>0)||!(t>0))return {far:false,high:high}; return {far:t>high*1.005,high:high}; }
   function bookAtr(m,key){ m=m||{}; return m.atrDataVersion===2&&Number(m[key])>0?Number(m[key]):0; }
-  function bookFreshness(book){ var m=(book&&book.market)||{}; var at=m.lastFetchedAt; if(!at)return {kind:'sample',stale:true,label:'sample - tap Fetch'}; var age=Date.now()-new Date(at).getTime(); if(!(age>=0)||isNaN(age))return {kind:'sample',stale:true,label:'sample - tap Fetch'}; if(age>=STALE_MS)return {kind:'stale',stale:true,label:'stale'}; return {kind:'live',stale:false,label:'live'}; }
+  function bookFreshness(book){ var m=(book&&book.market)||{}; var at=effectiveQuoteMs(m); if(!at)return {kind:'sample',stale:true,label:'sample - tap Fetch'}; var age=Date.now()-at; if(!(age>=0)||isNaN(age))return {kind:'sample',stale:true,label:'sample - tap Fetch'}; if(age>=STALE_MS)return {kind:'stale',stale:true,label:'stale'}; return {kind:'live',stale:false,label:'live'}; }
   function bookFetchWhy(book){ return bookFreshness(book).stale?'Fetch is stale. Tap Fetch before you buy.':''; }
   var READY_GROUP_KEY = { Ticket:'ticket', Timing:'timing', Account:'account', Plan:'plan', Data:'data' };
   function scoutGateGroups(reasons,planJudged){
@@ -15222,7 +15228,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   /* SCOUT-REFRESH-CLARITY-1 · read existing verified queue states, never infer success. */
   function scoutRefreshProgressHtml(){
     var c=triageJobCounts(),live=scoutPeekCount()+scoutPeekQueue.length;
-    if(!c.total&&!live)return '<div class="scout-refresh-progress"><div class="srp-top"><strong>Ready to refresh stale coins</strong></div>'+smartRefreshControlsHtml(false,c)+'</div>';
+    if(!c.total&&!live)return '<div class="scout-refresh-progress"><div class="srp-top"><strong>Ready to refresh stale coins</strong></div><div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+smartRefreshControlsHtml(false,c)+'</div>';
     var settled=c.done+c.failed+c.cancelled,running=!!live||!!(c.active+c.queued+c.retrying),total=c.total||live;
     if(triageJob&&!running&&!c.interrupted&&!triageJob.completedAt)triageJob.completedAt=new Date().toISOString();
     var stamp=triageJob&&triageJob.completedAt?new Date(triageJob.completedAt).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
@@ -15231,7 +15237,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var eta=running?fastEtaText(total-settled,smartOutcomeTimes):'';
     var detail=running?c.done+' evidence verified · '+c.active+' active · '+(c.queued+c.retrying)+' queued'+(eta?' · '+eta:''):c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'')+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'');
     var retryText=triagePaused?'Retry in '+Math.max(0,Math.ceil((triagePauseUntil-Date.now())/1000))+'s · at '+new Date(triagePauseUntil).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):document.hidden?'Phone-side refresh may pause while hidden':'';
-    return '<div class="scout-refresh-progress '+(running?'running':c.failed||c.cancelled||c.interrupted?'warning':'complete')+'"><div class="srp-top"><strong>'+esc(title)+'</strong></div><div class="srp-detail">'+esc(detail)+(c.interrupted?' · '+c.interrupted+' interrupted':'')+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText&&running?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+(smartReturnMessage?'<div class="srp-detail">'+esc(smartReturnMessage)+'</div>':'')+(running?'<progress max="'+total+'" value="'+settled+'" aria-label="Coins finished"></progress>':'')+smartRefreshControlsHtml(running,c)+'<small>Phone-side queue: closed apps do not process requests. Stop is never undone automatically.</small></div>';
+    return '<div class="scout-refresh-progress '+(running?'running':c.failed||c.cancelled||c.interrupted?'warning':'complete')+'"><div class="srp-top"><strong>'+esc(title)+'</strong></div><div class="srp-detail">'+esc(detail)+(c.interrupted?' · '+c.interrupted+' interrupted':'')+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText&&running?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+'<div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+(smartReturnMessage?'<div class="srp-detail">'+esc(smartReturnMessage)+'</div>':'')+(running?'<progress max="'+total+'" value="'+settled+'" aria-label="Coins finished"></progress>':'')+smartRefreshControlsHtml(running,c)+'<small>'+(bgSnapshots.status==='ready'?'Server cache refreshes while the app is closed; the phone queue is the fallback.':'Phone-side queue: closed apps do not process requests.')+' Stop is never undone automatically.</small></div>';
 
   }
   function scoutCoinRefreshState(r){
@@ -15260,6 +15266,104 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var per=span/(recent.length-1),etaMs=per*remaining;
     if(etaMs<45000)return 'under a minute left at current pace';
     return '~'+Math.max(1,Math.round(etaMs/60000))+' min left at current pace';
+  }
+
+  /* SERVER-CACHE-1 (v7) · server snapshots merged on open/return. Quote and
+     evidence merge independently and only when newer than what the book
+     already holds, so a fresher phone fetch is never clobbered and a fresh
+     price never implies fresh evidence. Missing table / empty snapshots
+     feature-detect to the existing phone queue unchanged. */
+  var bgSnapshots={status:'unknown',at:'',count:0},bgSnapshotBusy=false,bgSnapshotLastTry=0;
+  function snapshotMs(v){var n=Date.parse(v||'');return isFinite(n)?n:0;}
+  function effectiveQuoteMs(m){return Math.max(snapshotMs(m&&m.lastFetchedAt),snapshotMs(m&&m.quoteAt));}
+  function effectiveQuoteIso(m){var ms=effectiveQuoteMs(m);return ms?new Date(ms).toISOString():null;}
+  function backgroundRefreshLabel(nowMs){
+    var now=Number(nowMs)||Date.now();
+    if(bgSnapshots.at){
+      var age=now-snapshotMs(bgSnapshots.at);
+      if(age>=0&&age<STALE_MS)return 'Background refresh · '+ageLabel(age);
+      if(age>=STALE_MS)return 'Background refresh stale · '+ageLabel(age)+' · phone queue still works';
+    }
+    if(bgSnapshots.status==='unavailable'||bgSnapshots.status==='empty')return 'Background refresh not set up yet · phone queue still works';
+    return 'Background refresh · checking…';
+  }
+  function applyMarketSnapshots(rows){
+    var out={applied:0,quoteApplied:0,evidenceApplied:0,latestQuoteAt:''};
+    (Array.isArray(rows)?rows:[]).forEach(function(row){
+      var t=String(row&&row.ticker||'').toUpperCase();
+      if(row&&snapshotMs(row.quote_at)>snapshotMs(out.latestQuoteAt))out.latestQuoteAt=row.quote_at;
+      if(!t||state.settings.coinLibrary.indexOf(t)<0)return;
+      var pair=pairByTicker(t);
+      if(row.coin_id&&pair.id&&String(row.coin_id).toLowerCase()!==String(pair.id).toLowerCase())return;
+      ensureCoinBook(t);var book=state.books[t],m=book.market,changed=false;
+      var quoteAt=snapshotMs(row.quote_at);
+      var q=row.quote&&typeof row.quote==='object'?row.quote:null;
+      if(q&&Number(q.price)>0&&quoteAt>effectiveQuoteMs(m)){
+        m.price=Number(q.price);
+        if(Number(q.high24h)>0)m.high24h=Number(q.high24h);
+        if(Number(q.low24h)>0)m.low24h=Number(q.low24h);
+        ['change24h','change7d','change14d','change30d'].forEach(function(k){if(q[k]!=null&&isFinite(Number(q[k])))m[k]=Number(q[k]);});
+        m.quoteAt=row.quote_at;m.quoteSource=q.source||'Server cache';
+        out.quoteApplied++;changed=true;
+      }
+      var ev=row.evidence&&typeof row.evidence==='object'?row.evidence:null;
+      var evidenceAt=snapshotMs(row.evidence_at);
+      var hourlyOk=ev&&Array.isArray(ev.hourly)&&ev.hourly.length>=15&&Array.isArray(ev.hourlyAts)&&ev.hourlyAts.length===ev.hourly.length;
+      if(hourlyOk&&evidenceAt>snapshotMs(m.evidenceAt)&&evidenceAt>=snapshotMs(m.lastFetchedAt)){
+        book.hourly=ev.hourly.slice(-168);
+        book.hourlyVolumes=Array.isArray(ev.hourlyVolumes)?ev.hourlyVolumes.slice(-168):[];
+        book.hourlyAts=ev.hourlyAts.slice(-168);
+        if(Array.isArray(ev.closes)&&ev.closes.length>=14){
+          var norm=normalizeCloses(ev.closes);
+          if(norm.length>=14)book.closes=norm;
+        }
+        m.hourlyOhlc=Array.isArray(ev.hourlyOhlc)?ev.hourlyOhlc.slice(-168):[];
+        m.hourTrendSupport=ev.hourTrendSupport||null;
+        m.swing4h=ev.swing4h||null;
+        m.hourlyFeed=ev.hourlyFeed||null;
+        m.atrHourly=Number(ev.atrHourly)||0;
+        m.atrDataVersion=ev.atrDataVersion===2?2:0;
+        m.evidenceAt=row.evidence_at;
+        m.lastFetchedAt=row.evidence_at;
+        m.source=ev.source||'Server cache';
+        m.scoutPeekStatus='success';m.scoutPeekStatusAt=row.evidence_at;
+        out.evidenceApplied++;changed=true;
+      }
+      if(changed){
+        out.applied++;
+        if(t===state.settings.coinTicker){
+          state.market=Object.assign({},book.market);
+          state.closes=(book.closes||[]).slice();
+          state.hourly=(book.hourly||[]).slice();
+          state.hourlyVolumes=(book.hourlyVolumes||[]).slice();
+          state.hourlyAts=(book.hourlyAts||[]).slice();
+        }
+      }
+    });
+    return out;
+  }
+  function maybeLoadMarketSnapshots(force){
+    if(!canCloud()||bgSnapshotBusy||applyingRemote||editingId)return;
+    if(scoutPeekCount()||scoutPeekQueue.length)return;
+    if(!force&&Date.now()-bgSnapshotLastTry<60000)return;
+    bgSnapshotBusy=true;bgSnapshotLastTry=Date.now();
+    try{
+      google.script.run
+        .withSuccessHandler(function(result){
+          bgSnapshotBusy=false;
+          var rows=result&&Array.isArray(result.rows)?result.rows:[];
+          var applied=applyMarketSnapshots(rows);
+          bgSnapshots={status:rows.length?'ready':'empty',at:applied.latestQuoteAt||'',count:rows.length};
+          if(applied.applied)save();
+          if(page==='scout')triageUpdate(false);else if(applied.applied)render();
+        })
+        .withFailureHandler(function(err){
+          bgSnapshotBusy=false;
+          bgSnapshots={status:'unavailable',at:'',count:0};
+          if(page==='scout')triageUpdate(false);
+        })
+        .loadMarketSnapshots();
+    }catch(e){bgSnapshotBusy=false;bgSnapshots={status:'unavailable',at:'',count:0};}
   }
   function applyBatchQuotes(result){
     var quotes=result&&Array.isArray(result.quotes)?result.quotes:[],at=(result&&result.at)||new Date().toISOString(),applied=0;
@@ -16060,6 +16164,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       hidePillPop();
       render();
       if (page === "journal" || page === "settings") requestPullIfStale();
+      if (page === "scout") maybeLoadMarketSnapshots();
       if (page === "market") maybeRefreshLive();   /* MARKET-FETCH-1: no waiting for the timer when Market opens on old or sample data */
       return;
     }
@@ -16647,6 +16752,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if (document.hidden) return;
     syncCoinsNow();
     requestPullIfStale();
+    maybeLoadMarketSnapshots();
     maybeRefreshLive();
   });
   /* SCOUT-ALERT-1 · auto-refresh timer, service worker for phone notifications, and opening a coin
@@ -17518,7 +17624,7 @@ function triageUnfoldHtml(r, o){
             '<div class="su-top">'+(triageEdit?removeAction:'')+'<button type="button" class="su-toggle" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'" aria-label="'+(whyOpen?'Collapse ':'Expand ')+ticker+' details"><span class="uc-coin">'+ticker+'</span><span class="uc-price">'+esc(px)+'</span><span class="uc-chg '+chgCls+'">'+esc(change)+'</span><span class="su-caret" aria-hidden="true">'+(whyOpen?'−':'⌄')+'</span></button><button type="button" class="verdict '+vc+' su-verdict" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+esc(vw)+'</button></div>'+
             '<button type="button" class="su-reason su-reason-button" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+esc(g.why||'Not evaluated')+'</button>'+
             '<div class="su-badges">'+rowBadges+'</div>'+scoutRecovery.html(r)+
-            '<div class="su-status">'+scoutCoinRefreshState(r)+(locked?'<span class="su-lock" title="'+esc(lock.reason||'Locked')+'">· Locked</span>':'')+'<span class="su-age">'+esc((function(){var age=Date.now()-Date.parse(r.book.market.lastFetchedAt);return !isFinite(age)||age<0?'Data age unavailable':(age>=STALE_MS?'Data stale ':'Data ')+ageLabel(age);})())+'</span></div>'+
+            '<div class="su-status">'+scoutCoinRefreshState(r)+(locked?'<span class="su-lock" title="'+esc(lock.reason||'Locked')+'">· Locked</span>':'')+'<span class="su-age">'+esc((function(){var age=Date.now()-effectiveQuoteMs(r.book.market);return !isFinite(age)||age<0?'Data age unavailable':(age>=STALE_MS?'Data stale ':'Data ')+ageLabel(age);})())+'</span></div>'+
             rowContext+(triageExpanded===c.ticker?triageRowDetailHtml(r):'')+(isResearchMode()?pfExitButtonHtml(r):'')+'</article>';
         }
         return open+
