@@ -50,4 +50,4 @@ jobs:
         run: supabase secrets set --project-ref cvwdegezormxxhskojmf "COINGECKO_DEMO_KEY=$COINGECKO_DEMO_KEY"
 
       - name: Deploy development function with JWT verification enabled
-        run: supabase functions deploy market-data --project-ref cvwdegezormxxhskojmf - - yes
+        run: supabase functions deploy market-data --project-ref cvwdegezormxxhskojmf --yes
