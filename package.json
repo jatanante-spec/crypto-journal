@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test_runtime_offline.mjs && node test_hard_lock.mjs && node test_trust_clarity.mjs && node test_polish.mjs && node test_insight.mjs && node test_soft_modern.mjs && node test_fast_prices.mjs && node test_server_cache.mjs"
+    "test": "node test_runtime_offline.mjs && node test_hard_lock.mjs && node test_trust_clarity.mjs && node test_polish.mjs && node test_insight.mjs && node test_soft_modern.mjs && node test_fast_prices.mjs && node test_server_cache.mjs && node test_scout_one_line.mjs"
   },
   "keywords": [],
   "author": "",

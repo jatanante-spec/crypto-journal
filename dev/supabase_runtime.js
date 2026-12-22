@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v7.1 · 22 Dec 2026';
+  window.CJ_VERSION = 'v7.2 · 22 Dec 2026';
 
   var PROJECT_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
   var MARKET_FUNCTION_PATH = '/functions/v1/market-data';

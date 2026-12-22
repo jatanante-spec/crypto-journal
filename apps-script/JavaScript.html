@@ -12841,9 +12841,12 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("22 Dec 2026 — One-line Scout status (v7.2)",
+          "<p class=\"update-when\">Latest. Scout layout — no gate, sizing or journal rule changed.</p>" +
+          "<p>The big refresh card at the top of Scout is now one line — <b>● Background 3m ago · 42/43</b> with a hairline progress bar — so the coins get the space. The dot turns amber when background refresh goes stale. Tap the line any time for the full controls: Refresh stale, Force all, Stop queue and the priority/auto-resume options.</p>", true) +
         manualSec("22 Dec 2026 — Background refresh auth fix (v7.1)",
-          "<p class=\"update-when\">Latest. Scout freshness — no gate, sizing or journal rule changed.</p>" +
-          "<p>The 5-minute background refresh was firing on schedule but the server was rejecting its own key, so no snapshots landed. The check now accepts the verified service-role key for this project even though Supabase's new key system changed the copy it injects into the function. Nothing to redo: the Cron job and setup already in place start working as soon as this deploys, and Scout should show <b>Background refresh · Xm ago</b>.</p>", true) +
+          "<p class=\"update-when\">Previous pass. Scout freshness — no gate, sizing or journal rule changed.</p>" +
+          "<p>The 5-minute background refresh was firing on schedule but the server was rejecting its own key, so no snapshots landed. The check now accepts the verified service-role key for this project even though Supabase's new key system changed the copy it injects into the function. Nothing to redo: the Cron job and setup already in place start working as soon as this deploys, and Scout should show <b>Background refresh · Xm ago</b>.</p>") +
         manualSec("22 Dec 2026 — Background refresh (v7)",
           "<p class=\"update-when\">Previous pass. Scout freshness — no gate, sizing or journal rule changed.</p>" +
           "<p>Scout can now refresh on the server every 5 minutes while the app is closed: all saved coins are priced in one batched call, and deep evidence rotates through in priority order (open trades, watching plans and favourites first). Open the app and Scout shows <b>Background refresh · Xm ago</b> with verdicts already ready.</p>" +
@@ -15228,10 +15231,61 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   }
   function triageJobCounts(){var c={total:0,done:0,failed:0,cancelled:0,queued:0,active:0,retrying:0,interrupted:0};if(triageJob)Object.keys(triageJob.items).forEach(function(t){c.total++;var status=triageJob.items[t];if(c[status]!=null)c[status]++;});return c;}
   function triageProgressLabel(){var c=triageJobCounts();if(!c.total)return '';var finished=c.done+c.failed+c.cancelled,live=scoutPeekCount()+scoutPeekQueue.length;if(c.interrupted&&!live)return 'Refresh interrupted · '+c.interrupted+' awaiting resume';if(triageJob&&triageJob.stopped)return live?'Stopping · active request finishing':'Stopped by you';if(finished<c.total||live){return 'Refreshing coins · '+c.done+' / '+c.total+' verified'+(c.retrying?' · '+c.retrying+' retrying':'')+(c.queued?' · '+c.queued+' queued':'');}return 'Refresh complete · '+c.done+' updated'+(c.failed?' · '+c.failed+' incomplete':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'');}
-  /* SCOUT-REFRESH-CLARITY-1 · read existing verified queue states, never infer success. */
+  /* SCOUT-ONE-LINE-1 (v7.2) · ultra-minimal one-line Scout status bar.
+     Collapsed by default: status dot + one honest line + chevron, hairline
+     progress underneath. Tap expands to the full existing controls (same
+     handlers/data-actions). Open state is session-only and survives the
+     per-coin re-renders; nothing about refresh logic changes. */
+  var scoutStatusOpen=false;
+  function scoutStatusSummary(s){
+    var total=Math.max(0,Number(s.total)||0),settled=Math.max(0,Number(s.settled)||0);
+    var pct=total?Math.max(0,Math.min(100,Math.round(settled/total*100))):0;
+    var bgFresh=s.bgAgeMs!=null&&s.bgAgeMs>=0&&s.bgAgeMs<s.staleMs;
+    var bgStale=s.bgAgeMs!=null&&s.bgAgeMs>=s.staleMs;
+    if(s.running){
+      if(s.paused)return{text:'Waiting for provider · '+settled+'/'+total,tone:'warn',pct:pct};
+      if(s.stopped)return{text:'Stopping · '+settled+'/'+total,tone:'warn',pct:pct};
+      if(s.batchState==='done'){
+        if(bgFresh)return{text:'Background '+s.bgAgeText+' · '+s.batchCount+'/'+total,tone:'ok',pct:pct};
+        return{text:'Prices '+s.batchCount+'/'+total+' · evidence refreshing',tone:'run',pct:pct};
+      }
+      if(s.batchState==='pending')return{text:'Updating prices · '+total+' coins',tone:'run',pct:pct};
+      return{text:'Refreshing · '+settled+'/'+total,tone:'run',pct:pct};
+    }
+    if(s.interrupted)return{text:'Interrupted · '+s.done+'/'+total+' · tap to resume',tone:'warn',pct:pct};
+    if(s.failed)return{text:'Refresh finished · '+s.done+'/'+total+' · '+s.failed+' failed',tone:'bad',pct:100};
+    if(s.cancelled)return{text:'Stopped by you · '+s.done+'/'+total,tone:'warn',pct:pct};
+    if(bgFresh){
+      var lib=Math.max(0,Number(s.libraryCount)||0),n=Math.min(Math.max(0,Number(s.bgCount)||0),lib||Infinity);
+      return{text:'Background '+s.bgAgeText+(lib?' · '+n+'/'+lib:''),tone:'ok',pct:100};
+    }
+    if(bgStale)return{text:'Background stale · '+s.bgAgeText,tone:'warn',pct:100};
+    if(s.bgStatus==='unavailable'||s.bgStatus==='empty')return{text:'Background not set up · phone queue',tone:'warn',pct:0};
+    if(total&&settled>=total)return{text:'Refresh complete · '+s.done+'/'+total,tone:'ok',pct:100};
+    return{text:'Background checking…',tone:'muted',pct:0};
+  }
+  function scoutStatusBarHtml(summary,expandedHtml){
+    return '<div class="scout-refresh-progress srp-oneline tone-'+summary.tone+'">'+
+      '<button type="button" class="srp-line" data-action="srp-toggle" aria-expanded="'+(scoutStatusOpen?'true':'false')+'" aria-controls="srp-expanded" aria-label="Refresh status: '+esc(summary.text)+'. '+(scoutStatusOpen?'Hide':'Show')+' refresh controls">'+
+      '<span class="srp-dot" aria-hidden="true"></span><span class="srp-line-text">'+esc(summary.text)+'</span>'+
+      '<span class="srp-chevron" aria-hidden="true">'+(scoutStatusOpen?'▴':'▾')+'</span></button>'+
+      '<div class="srp-hair" role="progressbar" aria-label="Refresh progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="'+summary.pct+'"><i style="width:'+summary.pct+'%"></i></div>'+
+      '<div class="srp-expanded" id="srp-expanded"'+(scoutStatusOpen?'':' hidden')+'>'+expandedHtml+'</div></div>';
+  }
+  function scoutStatusInputs(c,running,total,settled){
+    var age=bgSnapshots.at?Date.now()-snapshotMs(bgSnapshots.at):null;
+    return{running:running,total:total,settled:settled,done:c.done,failed:c.failed,cancelled:c.cancelled,
+      interrupted:c.interrupted,paused:triagePaused,stopped:!!(triageJob&&triageJob.stopped),
+      batchState:triageJob?triageJob.batchState:'',batchCount:triageJob?Number(triageJob.batchCount)||0:0,
+      bgAgeMs:age,bgAgeText:age!=null?ageLabel(Math.max(0,age)):'',bgStatus:bgSnapshots.status,
+      bgCount:bgSnapshots.count,libraryCount:state.settings.coinLibrary.length,staleMs:STALE_MS};
+  }
   function scoutRefreshProgressHtml(){
     var c=triageJobCounts(),live=scoutPeekCount()+scoutPeekQueue.length;
-    if(!c.total&&!live)return '<div class="scout-refresh-progress"><div class="srp-top"><strong>Ready to refresh stale coins</strong></div><div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+smartRefreshControlsHtml(false,c)+'</div>';
+    if(!c.total&&!live){
+      var idleSummary=scoutStatusSummary(scoutStatusInputs(c,false,0,0));
+      return scoutStatusBarHtml(idleSummary,'<div class="srp-detail">Ready to refresh stale coins</div><div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+smartRefreshControlsHtml(false,c));
+    }
     var settled=c.done+c.failed+c.cancelled,running=!!live||!!(c.active+c.queued+c.retrying),total=c.total||live;
     if(triageJob&&!running&&!c.interrupted&&!triageJob.completedAt)triageJob.completedAt=new Date().toISOString();
     var stamp=triageJob&&triageJob.completedAt?new Date(triageJob.completedAt).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
@@ -15240,8 +15294,8 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var eta=running?fastEtaText(total-settled,smartOutcomeTimes):'';
     var detail=running?c.done+' evidence verified · '+c.active+' active · '+(c.queued+c.retrying)+' queued'+(eta?' · '+eta:''):c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'')+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'');
     var retryText=triagePaused?'Retry in '+Math.max(0,Math.ceil((triagePauseUntil-Date.now())/1000))+'s · at '+new Date(triagePauseUntil).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):document.hidden?'Phone-side refresh may pause while hidden':'';
-    return '<div class="scout-refresh-progress '+(running?'running':c.failed||c.cancelled||c.interrupted?'warning':'complete')+'"><div class="srp-top"><strong>'+esc(title)+'</strong></div><div class="srp-detail">'+esc(detail)+(c.interrupted?' · '+c.interrupted+' interrupted':'')+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText&&running?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+'<div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+(smartReturnMessage?'<div class="srp-detail">'+esc(smartReturnMessage)+'</div>':'')+(running?'<progress max="'+total+'" value="'+settled+'" aria-label="Coins finished"></progress>':'')+smartRefreshControlsHtml(running,c)+'<small>'+(bgSnapshots.status==='ready'?'Server cache refreshes while the app is closed; the phone queue is the fallback.':'Phone-side queue: closed apps do not process requests.')+' Stop is never undone automatically.</small></div>';
-
+    var expanded='<div class="srp-top"><strong>'+esc(title)+'</strong></div><div class="srp-detail">'+esc(detail)+(c.interrupted?' · '+c.interrupted+' interrupted':'')+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText&&running?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+'<div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+(smartReturnMessage?'<div class="srp-detail">'+esc(smartReturnMessage)+'</div>':'')+smartRefreshControlsHtml(running,c)+'<small>'+(bgSnapshots.status==='ready'?'Server cache refreshes while the app is closed; the phone queue is the fallback.':'Phone-side queue: closed apps do not process requests.')+' Stop is never undone automatically.</small>';
+    return scoutStatusBarHtml(scoutStatusSummary(scoutStatusInputs(c,running,total,settled)),expanded);
   }
   function scoutCoinRefreshState(r){
     var t=r.pair.ticker,st=triageJob&&triageJob.items[t],text='';
@@ -15661,6 +15715,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     else if(a==='triage-refresh-one')triageStart('one',t);
     else if(a==='triage-resume'&&Date.now()>=triagePauseUntil){triagePaused=false;drainScoutPeekQueue();}
     else if(a==='triage-cancel')triageCancelQueue();
+    else if(a==='srp-toggle'){scoutStatusOpen=!scoutStatusOpen;var srpHost=document.getElementById('scout-refresh-progress-host');if(srpHost){srpHost.innerHTML=scoutRefreshProgressHtml();var srpBtn=srpHost.querySelector('[data-action="srp-toggle"]');if(srpBtn)srpBtn.focus({preventScroll:true});}}
     else if(a==='triage-go'){closeWatchlist();page='scout';render();}
     /* CONFLUENCE-1 */
     else if(a==='conf-popup'){var confRow=triageCache.filter(function(x){return x.pair.ticker===t;})[0];if(confRow){var popup=confPopupHtml(confRow);if(popup){var existing=document.querySelector('.conf-popup-overlay');if(existing)existing.remove();document.body.insertAdjacentHTML('beforeend',popup);}}}
