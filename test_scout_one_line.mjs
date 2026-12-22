@@ -53,7 +53,7 @@ const layer=styles.slice(styles.indexOf('SCOUT-ONE-LINE-1'));
 check(layer.includes('min-height:44px'),'44px targets');
 check(!/#[0-9a-fA-F]{3,8}\b/.test(layer.replace(/\/\*[\s\S]*?\*\//g,'')),'no hard-coded hex in one-line layer');
 for(const t of ['--green','--yellow','--red','--accent','--muted'])check(layer.includes('var('+t+')'),'token colour '+t);
-check(runtime.includes("window.CJ_VERSION = 'v8 · 22 Dec 2026'"),'version v7.2');
+check(runtime.includes("window.CJ_VERSION = 'v8.1 · 22 Dec 2026'"),'version v7.2');
 check(app.includes('One-line Scout status (v7.2)'),"What's new v7.2");
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

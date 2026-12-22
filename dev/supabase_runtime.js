@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v8 · 22 Dec 2026';
+  window.CJ_VERSION = 'v8.1 · 22 Dec 2026';
 
   /* UNIFY-8 · sign-in + account badge follow the chosen look. The app stores
      the look device-locally and applies body[data-color-theme] on render, but
@@ -818,42 +818,27 @@
     if (emailInput && emailInput.focus) emailInput.focus();
   }
 
+  /* SLIM-HEADER-1 (v8.1) · no account circle in the header. The signed-in
+     account + sign out live at the top of More (#cj-account-slot, rendered
+     by the app); this mounts the detail there whenever More is on screen. */
   function showSignedInBadge() {
     applyStoredLook();
-    var badge = document.createElement('button');
-    badge.id = 'cj-supabase-dev-badge';
-    badge.type = 'button';
-    badge.setAttribute('aria-label', 'Open signed-in development account');
-    badge.setAttribute('aria-expanded', 'false');
-    badge.innerHTML = '<span class="cj-account-avatar">CT<i></i></span><span class="cj-account-label">Account</span>';
-    badge.title = 'Signed in as ' + ((session && session.user && session.user.email) || 'development account');
-
     var detail = document.createElement('div');
     detail.id = 'cj-supabase-dev-account-detail';
-    detail.hidden = true;
     detail.innerHTML = '<span class="cj-account-live-dot"></span><span class="cj-account-identity"><b>Signed in</b><small>' +
       escapeHtml((session && session.user && session.user.email) || 'development account') +
       ' · Supabase development</small></span><button type="button" class="cj-account-signout">Sign out</button>';
 
     var style = document.createElement('style');
     style.textContent =
-      '#cj-supabase-dev-badge{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;min-width:40px;min-height:40px;padding:8px 12px;border:1px solid var(--green,#49e6a6);border-radius:999px;background:var(--green-bg,#103a2a);color:var(--green,#49e6a6);font:700 11px/1 system-ui,sans-serif;cursor:pointer;white-space:nowrap}' +
-      '#cj-supabase-dev-badge:hover,#cj-supabase-dev-badge:focus-visible{border-color:var(--green,#49e6a6);outline:2px solid var(--accent,#ffbd4a);outline-offset:2px}' +
-      '#cj-supabase-dev-badge .cj-account-avatar{position:relative;display:inline-grid;place-items:center;width:19px;height:19px;flex:0 0 19px!important;min-width:19px!important;border-radius:50%;background:var(--panel-2,#1c2430);color:var(--green,#49e6a6);font-size:8px;letter-spacing:.02em;opacity:1!important;overflow:visible!important;white-space:normal!important}' +
-      '#cj-supabase-dev-badge .cj-account-avatar i{position:absolute;right:-1px;bottom:0;width:6px;height:6px;border:1px solid var(--green-bg,#103a2a);border-radius:50%;background:var(--green,#49e6a6)}' +
-      '#cj-supabase-dev-badge .cj-account-label{flex:0 0 auto!important;min-width:auto!important;font-size:10px;opacity:1!important;overflow:visible!important;white-space:nowrap!important}' +
-      '#cj-supabase-dev-account-detail{display:flex;align-items:center;gap:8px;flex:1 0 100%;order:99;min-width:0;margin:3px 0 0;padding:10px 12px;border:1px solid var(--line,#303b4b);border-radius:14px;background:var(--panel,#151a23);color:var(--text,#f4f7fb);font:12.5px/1.35 system-ui,sans-serif}' +
+      '#cj-account-slot:empty{display:none}' +
+      '#cj-supabase-dev-account-detail{display:flex;align-items:center;gap:8px;min-width:0;margin:0 0 12px;padding:10px 12px;border:1px solid var(--line,#303b4b);border-radius:14px;background:var(--panel,#151a23);color:var(--text,#f4f7fb);font:12.5px/1.35 system-ui,sans-serif}' +
       '#cj-supabase-dev-account-detail .cj-account-live-dot{width:7px;height:7px;flex:0 0 7px!important;min-width:7px!important;border-radius:50%;background:var(--green,#49e6a6);box-shadow:0 0 0 3px var(--green-bg,#103a2a);opacity:1!important}' +
       '#cj-supabase-dev-account-detail .cj-account-identity{flex:1 1 auto!important;min-width:0;display:block;overflow:hidden;opacity:1!important}' +
       '#cj-supabase-dev-account-detail .cj-account-identity b{display:block;font-size:11px}' +
       '#cj-supabase-dev-account-detail .cj-account-identity small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted,#a9b4c2);font-size:11px}' +
-      '#cj-supabase-dev-account-detail .cj-account-signout{margin-left:auto;flex:0 0 auto;min-height:40px;padding:9px 14px;border:1px solid var(--red,#ff637c);border-radius:999px;background:var(--red-bg,#461622);color:var(--red,#ff637c);font:600 12px system-ui,sans-serif;cursor:pointer}' +
-      '@media(max-width:650px){#cj-supabase-dev-badge .cj-account-label{display:none}#cj-supabase-dev-account-detail{flex-basis:100%;padding:7px 8px}}';
+      '#cj-supabase-dev-account-detail .cj-account-signout{margin-left:auto;flex:0 0 auto;min-height:44px;padding:9px 14px;border:1px solid var(--red,#ff637c);border-radius:999px;background:var(--red-bg,#461622);color:var(--red,#ff637c);font:600 12px system-ui,sans-serif;cursor:pointer}';
     document.head.appendChild(style);
-
-    var budget = document.getElementById('budget');
-    var observer = budget && typeof MutationObserver !== 'undefined' ? new MutationObserver(mount) : null;
-    var accountOpen = false;
 
     function escapeHtml(value) {
       return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
@@ -861,32 +846,16 @@
       });
     }
     function mount() {
-      var bar = document.querySelector('#budget .budget-bar');
-      if (!bar) return;
-      bar.style.flexWrap = 'wrap';
-      if (!bar.contains(badge)) bar.appendChild(badge);
-      if (accountOpen) {
-        detail.hidden = false;
-        if (!bar.contains(detail)) bar.appendChild(detail);
-      } else if (detail.parentNode) {
-        detail.remove();
-      }
+      var slot = document.getElementById('cj-account-slot');
+      if (slot && !slot.contains(detail)) slot.appendChild(detail);
     }
-    function closeAccount() {
-      accountOpen = false;
-      badge.setAttribute('aria-expanded', 'false');
-      detail.hidden = true;
-      if (detail.parentNode) detail.remove();
-    }
-    badge.addEventListener('click', function () {
-      accountOpen = !accountOpen;
-      badge.setAttribute('aria-expanded', accountOpen ? 'true' : 'false');
-      mount();
-    });
     detail.querySelector('.cj-account-signout').addEventListener('click', function () {
       if (window.confirm('Sign out of the Supabase development account?')) signOut();
     });
-    if (observer) observer.observe(budget, { childList: true });
+    var main = document.getElementById('main');
+    if (main && typeof MutationObserver !== 'undefined') {
+      new MutationObserver(mount).observe(main, { childList: true });
+    }
     mount();
   }
 
