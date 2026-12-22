@@ -19,7 +19,24 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v7.2 · 22 Dec 2026';
+  window.CJ_VERSION = 'v8 · 22 Dec 2026';
+
+  /* UNIFY-8 · sign-in + account badge follow the chosen look. The app stores
+     the look device-locally and applies body[data-color-theme] on render, but
+     this runtime paints first, so apply the same stored look here and let the
+     Styles.html token blocks (--panel/--text/--accent/...) do the colours. */
+  var CJ_LOOKS = { signal:1, electric:1, graphite:1, obsidian:1, amberNight:1, nightVision:1, paper:1, mono:1 };
+  function applyStoredLook() {
+    try {
+      var look = localStorage.getItem('crypto-scalping-journal-v1-color-theme-v1');
+      if (!CJ_LOOKS[look]) look = 'signal';
+      if (document.body) {
+        document.body.classList.add('command-strip-mode');
+        document.body.setAttribute('data-color-theme', look);
+      }
+    } catch (_) {}
+  }
+  applyStoredLook();
 
   var PROJECT_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
   var MARKET_FUNCTION_PATH = '/functions/v1/market-data';
@@ -679,20 +696,21 @@
   }
 
   function authUi(initialMessage) {
+    applyStoredLook();
     var root = document.createElement('div');
     root.id = 'cj-supabase-dev-auth';
     root.innerHTML = '<style>' +
-      '#cj-supabase-dev-auth{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(5,8,12,.88);font:15px/1.45 system-ui,sans-serif;color:#eef3f3}' +
-      '#cj-supabase-dev-auth .cj-card{width:min(440px,100%);padding:24px;border:1px solid #3b4b50;border-radius:24px;background:#172024;box-shadow:0 20px 70px #0008}' +
+      '#cj-supabase-dev-auth{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(5,8,12,.88);background:color-mix(in srgb,var(--bg,#0b0e13) 88%,transparent);font:15px/1.45 system-ui,sans-serif;color:var(--text,#f4f7fb)}' +
+      '#cj-supabase-dev-auth .cj-card{width:min(440px,100%);padding:24px;border:1px solid var(--line,#303b4b);border-radius:24px;background:var(--panel,#151a23);box-shadow:0 20px 70px #0008}' +
       '#cj-supabase-dev-auth h2{margin:0 0 8px;font-size:22px}' +
-      '#cj-supabase-dev-auth p{color:#abb9bc;margin:6px 0 14px}' +
-      '#cj-supabase-dev-auth label{display:block;margin:12px 0 5px;color:#abb9bc;font-size:13px}' +
-      '#cj-supabase-dev-auth input{display:block;width:100%;box-sizing:border-box;padding:12px 14px;min-height:44px;border:1px solid #405056;border-radius:14px;font-size:16px;background:#0d1214;color:#eef3f3}' +
+      '#cj-supabase-dev-auth p{color:var(--muted,#a9b4c2);margin:6px 0 14px}' +
+      '#cj-supabase-dev-auth label{display:block;margin:12px 0 5px;color:var(--muted,#a9b4c2);font-size:13px}' +
+      '#cj-supabase-dev-auth input{display:block;width:100%;box-sizing:border-box;padding:12px 14px;min-height:44px;border:1px solid var(--line,#303b4b);border-radius:14px;font-size:16px;background:var(--input,#0d1118);color:var(--text,#f4f7fb)}' +
       '#cj-supabase-dev-auth .cj-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}' +
-      '#cj-supabase-dev-auth button{padding:11px 20px;min-height:44px;border:1px solid #32aa78;border-radius:999px;background:#4dd797;color:#06271a;font-weight:700;cursor:pointer}' +
-      '#cj-supabase-dev-auth button.cj-secondary{border-color:#52706d;background:#203034;color:#d7eeea}' +
-      '#cj-supabase-dev-auth .cj-status{min-height:23px;margin-top:12px;color:#f2c86d;white-space:pre-wrap}' +
-      '#cj-supabase-dev-auth .cj-small{font-size:12px;color:#849497;margin-top:14px}' +
+      '#cj-supabase-dev-auth button{padding:11px 20px;min-height:44px;border:1px solid var(--accent,#ffbd4a);border-radius:999px;background:var(--accent,#ffbd4a);color:var(--on-accent,#241a00);font-weight:700;cursor:pointer}' +
+      '#cj-supabase-dev-auth button.cj-secondary{border-color:var(--line,#303b4b);background:var(--panel-2,#1c2430);color:var(--text,#f4f7fb)}' +
+      '#cj-supabase-dev-auth .cj-status{min-height:23px;margin-top:12px;color:var(--yellow,#ffbd4a);white-space:pre-wrap}' +
+      '#cj-supabase-dev-auth .cj-small{font-size:12.5px;color:var(--muted,#a9b4c2);margin-top:14px}' +
       '</style>' +
       '<div class="cj-card"><h2 id="cj-sb-title">Crypto Journal</h2>' +
       '<p class="cj-small" style="margin:0 0 4px">' + window.CJ_VERSION + '</p>' +
@@ -801,6 +819,7 @@
   }
 
   function showSignedInBadge() {
+    applyStoredLook();
     var badge = document.createElement('button');
     badge.id = 'cj-supabase-dev-badge';
     badge.type = 'button';
@@ -818,17 +837,17 @@
 
     var style = document.createElement('style');
     style.textContent =
-      '#cj-supabase-dev-badge{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;min-width:29px;height:27px;padding:3px 7px;border:1px solid #397a62;border-radius:999px;background:#143a30;color:#c5f5df;font:700 10px/1 system-ui,sans-serif;cursor:pointer;white-space:nowrap}' +
-      '#cj-supabase-dev-badge:hover,#cj-supabase-dev-badge:focus-visible{border-color:#68d5a8;outline:2px solid #3d7dff;outline-offset:2px}' +
-      '#cj-supabase-dev-badge .cj-account-avatar{position:relative;display:inline-grid;place-items:center;width:19px;height:19px;flex:0 0 19px!important;min-width:19px!important;border-radius:50%;background:#225e4c;color:#e1fff1;font-size:8px;letter-spacing:.02em;opacity:1!important;overflow:visible!important;white-space:normal!important}' +
-      '#cj-supabase-dev-badge .cj-account-avatar i{position:absolute;right:-1px;bottom:0;width:6px;height:6px;border:1px solid #143a30;border-radius:50%;background:#54dfa1}' +
+      '#cj-supabase-dev-badge{display:inline-flex;align-items:center;justify-content:center;gap:5px;flex:0 0 auto;min-width:40px;min-height:40px;padding:8px 12px;border:1px solid var(--green,#49e6a6);border-radius:999px;background:var(--green-bg,#103a2a);color:var(--green,#49e6a6);font:700 11px/1 system-ui,sans-serif;cursor:pointer;white-space:nowrap}' +
+      '#cj-supabase-dev-badge:hover,#cj-supabase-dev-badge:focus-visible{border-color:var(--green,#49e6a6);outline:2px solid var(--accent,#ffbd4a);outline-offset:2px}' +
+      '#cj-supabase-dev-badge .cj-account-avatar{position:relative;display:inline-grid;place-items:center;width:19px;height:19px;flex:0 0 19px!important;min-width:19px!important;border-radius:50%;background:var(--panel-2,#1c2430);color:var(--green,#49e6a6);font-size:8px;letter-spacing:.02em;opacity:1!important;overflow:visible!important;white-space:normal!important}' +
+      '#cj-supabase-dev-badge .cj-account-avatar i{position:absolute;right:-1px;bottom:0;width:6px;height:6px;border:1px solid var(--green-bg,#103a2a);border-radius:50%;background:var(--green,#49e6a6)}' +
       '#cj-supabase-dev-badge .cj-account-label{flex:0 0 auto!important;min-width:auto!important;font-size:10px;opacity:1!important;overflow:visible!important;white-space:nowrap!important}' +
-      '#cj-supabase-dev-account-detail{display:flex;align-items:center;gap:8px;flex:1 0 100%;order:99;min-width:0;margin:3px 0 0;padding:7px 9px;border:1px solid #2f6f5a;border-radius:9px;background:#102c27;color:#d1f8e5;font:11px/1.25 system-ui,sans-serif}' +
-      '#cj-supabase-dev-account-detail .cj-account-live-dot{width:7px;height:7px;flex:0 0 7px!important;min-width:7px!important;border-radius:50%;background:#54dfa1;box-shadow:0 0 0 3px #1e4d3d;opacity:1!important}' +
+      '#cj-supabase-dev-account-detail{display:flex;align-items:center;gap:8px;flex:1 0 100%;order:99;min-width:0;margin:3px 0 0;padding:10px 12px;border:1px solid var(--line,#303b4b);border-radius:14px;background:var(--panel,#151a23);color:var(--text,#f4f7fb);font:12.5px/1.35 system-ui,sans-serif}' +
+      '#cj-supabase-dev-account-detail .cj-account-live-dot{width:7px;height:7px;flex:0 0 7px!important;min-width:7px!important;border-radius:50%;background:var(--green,#49e6a6);box-shadow:0 0 0 3px var(--green-bg,#103a2a);opacity:1!important}' +
       '#cj-supabase-dev-account-detail .cj-account-identity{flex:1 1 auto!important;min-width:0;display:block;overflow:hidden;opacity:1!important}' +
       '#cj-supabase-dev-account-detail .cj-account-identity b{display:block;font-size:11px}' +
-      '#cj-supabase-dev-account-detail .cj-account-identity small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#9fd1bb;font-size:10px}' +
-      '#cj-supabase-dev-account-detail .cj-account-signout{margin-left:auto;flex:0 0 auto;padding:5px 8px;border:1px solid #8d4858;border-radius:7px;background:#391b2a;color:#ffb5bf;font:600 10px system-ui,sans-serif;cursor:pointer}' +
+      '#cj-supabase-dev-account-detail .cj-account-identity small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted,#a9b4c2);font-size:11px}' +
+      '#cj-supabase-dev-account-detail .cj-account-signout{margin-left:auto;flex:0 0 auto;min-height:40px;padding:9px 14px;border:1px solid var(--red,#ff637c);border-radius:999px;background:var(--red-bg,#461622);color:var(--red,#ff637c);font:600 12px system-ui,sans-serif;cursor:pointer}' +
       '@media(max-width:650px){#cj-supabase-dev-badge .cj-account-label{display:none}#cj-supabase-dev-account-detail{flex-basis:100%;padding:7px 8px}}';
     document.head.appendChild(style);
 
