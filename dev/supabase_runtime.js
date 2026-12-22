@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v4 · 21 Dec 2026';
+  window.CJ_VERSION = 'v5 · 22 Dec 2026';
 
   var PROJECT_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
   var MARKET_FUNCTION_PATH = '/functions/v1/market-data';
@@ -669,13 +669,13 @@
     root.id = 'cj-supabase-dev-auth';
     root.innerHTML = '<style>' +
       '#cj-supabase-dev-auth{position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(5,8,12,.88);font:15px/1.45 system-ui,sans-serif;color:#eef3f3}' +
-      '#cj-supabase-dev-auth .cj-card{width:min(440px,100%);padding:24px;border:1px solid #3b4b50;border-radius:16px;background:#172024;box-shadow:0 20px 70px #0008}' +
+      '#cj-supabase-dev-auth .cj-card{width:min(440px,100%);padding:24px;border:1px solid #3b4b50;border-radius:24px;background:#172024;box-shadow:0 20px 70px #0008}' +
       '#cj-supabase-dev-auth h2{margin:0 0 8px;font-size:22px}' +
       '#cj-supabase-dev-auth p{color:#abb9bc;margin:6px 0 14px}' +
       '#cj-supabase-dev-auth label{display:block;margin:12px 0 5px;color:#abb9bc;font-size:13px}' +
-      '#cj-supabase-dev-auth input{display:block;width:100%;box-sizing:border-box;padding:10px;border:1px solid #405056;border-radius:8px;background:#0d1214;color:#eef3f3}' +
+      '#cj-supabase-dev-auth input{display:block;width:100%;box-sizing:border-box;padding:12px 14px;min-height:44px;border:1px solid #405056;border-radius:14px;font-size:16px;background:#0d1214;color:#eef3f3}' +
       '#cj-supabase-dev-auth .cj-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}' +
-      '#cj-supabase-dev-auth button{padding:10px 14px;border:1px solid #32aa78;border-radius:8px;background:#4dd797;color:#06271a;font-weight:700;cursor:pointer}' +
+      '#cj-supabase-dev-auth button{padding:11px 20px;min-height:44px;border:1px solid #32aa78;border-radius:999px;background:#4dd797;color:#06271a;font-weight:700;cursor:pointer}' +
       '#cj-supabase-dev-auth button.cj-secondary{border-color:#52706d;background:#203034;color:#d7eeea}' +
       '#cj-supabase-dev-auth .cj-status{min-height:23px;margin-top:12px;color:#f2c86d;white-space:pre-wrap}' +
       '#cj-supabase-dev-auth .cj-small{font-size:12px;color:#849497;margin-top:14px}' +

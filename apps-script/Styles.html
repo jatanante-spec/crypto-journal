@@ -12169,5 +12169,60 @@ p.ns-mut{margin:6px 0}
 .insight-bar-count{font-weight:700;font-size:14px}
 .insight-bar-label{font-size:11.5px;color:#a7b4cf;text-align:center;line-height:1.25}
 .insight-export{min-height:44px}
+
+/* SOFT-MODERN-1 (v5) · one consistency layer across all 8 existing looks
+   (Amber/Blue/Coral palettes + Obsidian/Amber Night/Night Vision/Paper/Mono).
+   Presentation only: colours come from each look's own tokens, so verdict
+   green/amber/red stays exactly as calibrated per look. No gate, sizing,
+   journal or sync rule changes. */
+:root{
+  --sm-radius-card:20px;--sm-radius-panel:18px;--sm-radius-control:14px;--sm-radius-pill:999px;
+  --sm-gap:12px;--sm-pad:16px;--sm-text:15px;--sm-secondary:13px;--sm-title:17px;
+  --radius:var(--sm-radius-card);
+}
+body{font-size:var(--sm-text);line-height:1.5;font-variant-numeric:tabular-nums}
+#main{font-variant-numeric:tabular-nums}
+/* Cards & panels: one soft radius everywhere */
+.card,.insight-panel,.trust-banner,.market-accordion .market-hybrid-card,
+.polish-sticky-bar,.scout-refresh-progress,body.command-strip-mode .hc-layout-settings{
+  border-radius:var(--sm-radius-panel)}
+.card{padding:18px}
+.insight-panel{padding:16px;border-color:var(--line);background:var(--panel)}
+.trust-banner{padding:12px 16px}
+.market-accordion .market-hybrid-card{overflow:hidden}
+.market-accordion .market-hybrid-swipe{gap:var(--sm-gap)}
+.sizer-screen,.market-screen,.cd-more{gap:var(--sm-gap)}
+.grid{gap:var(--sm-gap)}
+/* Scout rows become soft cards, density kept */
+#main #triage-rows .scout-unified-minimal{border:1px solid var(--line);border-radius:var(--sm-radius-panel);
+  background:var(--panel);padding:12px 14px!important;margin-bottom:8px}
+/* Buttons: pill primaries, soft secondaries, 44px targets kept */
+.btn{border-radius:var(--sm-radius-pill);padding:11px 20px;min-height:44px;font-size:var(--sm-text)}
+.btn.secondary,.btn.danger{border-radius:var(--sm-radius-control);padding:10px 16px}
+body.command-strip-mode #main .btn{border-radius:var(--sm-radius-pill)!important}
+body.command-strip-mode #main .btn.secondary,body.command-strip-mode #main .btn.danger{border-radius:var(--sm-radius-control)!important}
+.trust-banner button,.polish-sticky-fetch,.insight-backup .btn,.insight-export{border-radius:var(--sm-radius-pill)}
+.rr-btn,.train-mini{border-radius:var(--sm-radius-pill)}
+/* Inputs & selects */
+.field input,.field select,input,select,textarea{border-radius:var(--sm-radius-control)}
+.field input,.field select{padding:12px 14px;font-size:var(--sm-text)}
+@media(max-width:760px){.field input,.field select,input,select,textarea{font-size:16px}}
+/* Nav, pills, tabs */
+.nav button{border-radius:var(--sm-radius-control);padding:12px 14px;font-size:var(--sm-text)}
+.sec-pill,.triage-tab-pill,.more-chip,.horizon-pill{border-radius:var(--sm-radius-pill)}
+.more-palette-option,body.command-strip-mode #main .hc-layout-option{border-radius:var(--sm-radius-panel)!important}
+.more-palette{gap:var(--sm-gap)}
+/* Dialogs & sheets */
+[role="dialog"]{border-radius:var(--sm-radius-card)}
+/* Type scale: friendlier, secondary floor kept above 12.5px */
+.page-head h2{font-size:30px;letter-spacing:-.01em}
+.card h3{font-size:13px}
+.muted,.cd-small,.coin-hint,.market-hybrid-summary,.polish-sticky-coin{font-size:var(--sm-secondary)!important}
+.insight-bar-label{font-size:12.5px}
+.insight-lesson,.insight-backup{font-size:14px}
+/* Verdict stays the loudest thing; only its shape softens */
+.polish-sticky-bar{border-radius:var(--sm-radius-pill);padding:8px 8px 8px 16px;background:var(--panel)}
+/* Visible focus in every look */
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 </style>
 <script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a53cc465dbd5db2b',t:'MTc5MzU1NTY5Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a53cc465dbd5db2b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>
