@@ -1074,18 +1074,86 @@ const CRON_COOLDOWN_MS = 15 * 60 * 1000;
 const CRON_LEASE_MS = 4 * 60 * 1000;
 const CRON_TIME_BUDGET_MS = 100 * 1000;
 
-function cronAuthOk(authHeader, serviceKey) {
-  const key = String(serviceKey || "");
-  if (!key) return false;
+/* Cron auth (v7.1). Two accepted proofs, either is enough:
+   (a) exact match with the injected SUPABASE_SERVICE_ROLE_KEY (original v7
+       path, kept for back-compat), or
+   (b) a bearer JWT whose payload says role=service_role for THIS project
+       (ref matching the SUPABASE_URL host).
+   Path (b) exists because under Supabase's new API-key system the injected
+   legacy value no longer string-matches the dashboard legacy service_role
+   key stored in Vault, so exact match alone 401s a correct key.
+   Decoding the payload without checking the signature is safe here ONLY
+   because the function is deployed with platform JWT verification enabled
+   (verify_jwt default on; the deploy workflow does not disable it):
+   Supabase validates the bearer signature before this handler runs, so a
+   forged payload never reaches this code. If verify_jwt is ever turned
+   off for market-data, path (b) must be removed. User/anon roles, other
+   projects' refs and malformed tokens are rejected. */
+function cronProjectRef(supabaseUrl) {
+  const m = /^https?:\/\/([a-z0-9-]+)\.supabase\.co(?:[/:?#]|$)/i.exec(String(supabaseUrl || "").trim());
+  return m ? m[1].toLowerCase() : "";
+}
+function cronJwtPayload(token) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  try {
+    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const payload = JSON.parse(atob(b64));
+    return payload && typeof payload === "object" ? payload : null;
+  } catch (_) {
+    return null;
+  }
+}
+function cronAuthOk(authHeader, serviceKey, supabaseUrl) {
   const match = /^Bearer\s+(.+)$/i.exec(String(authHeader || "").trim());
   if (!match) return false;
   const presented = match[1].trim();
-  let diff = presented.length ^ key.length;
-  const n = Math.max(presented.length, key.length);
-  for (let i = 0; i < n; i++) {
-    diff |= (presented.charCodeAt(i % presented.length) || 0) ^ (key.charCodeAt(i % key.length) || 0);
+  const key = String(serviceKey || "");
+  if (key) {
+    let diff = presented.length ^ key.length;
+    const n = Math.max(presented.length, key.length);
+    for (let i = 0; i < n; i++) {
+      diff |= (presented.charCodeAt(i % presented.length) || 0) ^ (key.charCodeAt(i % key.length) || 0);
+    }
+    if (diff === 0) return true;
   }
-  return diff === 0;
+  const ref = cronProjectRef(supabaseUrl);
+  if (!ref) return false;
+  const payload = cronJwtPayload(presented);
+  return !!payload && payload.role === "service_role" &&
+    String(payload.ref || "").toLowerCase() === ref;
+}
+/* SUPABASE_SECRET_KEYS is a JSON object keyed by key name (new API-key
+   system); the dashboard-created key is named "default". */
+function cronSecretKeyFromJson(raw) {
+  try {
+    const parsed = JSON.parse(String(raw || ""));
+    if (!parsed || typeof parsed !== "object") return "";
+    if (typeof parsed.default === "string" && parsed.default) return parsed.default;
+    const values = Object.keys(parsed).map((k) => parsed[k])
+      .filter((v) => typeof v === "string" && v.indexOf("sb_secret_") === 0);
+    return values.length ? values[0] : "";
+  } catch (_) {
+    return "";
+  }
+}
+/* REST headers for the cron job's own DB calls. Prefer the new secret key
+   when injected: Supabase docs say secret keys go on the apikey header
+   only, never Authorization: Bearer (they are not JWTs and Bearer parsing
+   rejects them). Legacy service_role JWT keeps the old apikey+Bearer pair.
+   This also sidesteps the injected-legacy mismatch that broke cron auth:
+   if the injected legacy value differs from the dashboard key, REST with
+   it could fail the same way. */
+function cronRestHeaders(env) {
+  const headers = { Accept: "application/json" };
+  if (env && env.secretKey) {
+    headers.apikey = env.secretKey;
+  } else {
+    headers.apikey = env.serviceKey;
+    headers.Authorization = "Bearer " + env.serviceKey;
+  }
+  return headers;
 }
 
 function cronCleanTicker(value) {
@@ -1202,16 +1270,13 @@ function cronEnv() {
   return {
     url: String(Deno.env.get("SUPABASE_URL") || "").replace(/\/+$/, ""),
     serviceKey: String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || ""),
+    secretKey: cronSecretKeyFromJson(Deno.env.get("SUPABASE_SECRET_KEYS")),
   };
 }
 
 async function sbRest(env, path, options) {
   const opts = options || {};
-  const headers = {
-    apikey: env.serviceKey,
-    Authorization: "Bearer " + env.serviceKey,
-    Accept: "application/json",
-  };
+  const headers = cronRestHeaders(env);
   if (opts.body) headers["Content-Type"] = "application/json";
   if (opts.prefer) headers.Prefer = opts.prefer;
   const res = await fetch(env.url + "/rest/v1" + path, {
@@ -1270,8 +1335,8 @@ async function cronFinishLease(env, token, status, summary, cooldownUntil) {
 async function cronRefreshV1() {
   const started = Date.now();
   const env = cronEnv();
-  if (!env.url || !env.serviceKey) {
-    return { status: 503, summary: { ok: false, error: "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not injected into the function." } };
+  if (!env.url || (!env.serviceKey && !env.secretKey)) {
+    return { status: 503, summary: { ok: false, error: "SUPABASE_URL / service key not injected into the function." } };
   }
   const token = crypto.randomUUID();
   let claimed = null;
@@ -1480,7 +1545,7 @@ Deno.serve(async (request) => {
     const operation = cleanText(body && body.operation, "", 40);
     const args = body && Array.isArray(body.args) ? body.args : [];
     if (operation === "cronRefreshV1") {
-      if (!cronAuthOk(request.headers.get("authorization"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"))) {
+      if (!cronAuthOk(request.headers.get("authorization"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), Deno.env.get("SUPABASE_URL"))) {
         return jsonResponse({ ok: false, error: "cronRefreshV1 requires the service role." }, 401);
       }
       const cron = await cronRefreshV1();

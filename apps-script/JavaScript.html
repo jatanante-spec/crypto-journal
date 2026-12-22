@@ -12841,8 +12841,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
-        manualSec("22 Dec 2026 — Background refresh (v7)",
+        manualSec("22 Dec 2026 — Background refresh auth fix (v7.1)",
           "<p class=\"update-when\">Latest. Scout freshness — no gate, sizing or journal rule changed.</p>" +
+          "<p>The 5-minute background refresh was firing on schedule but the server was rejecting its own key, so no snapshots landed. The check now accepts the verified service-role key for this project even though Supabase's new key system changed the copy it injects into the function. Nothing to redo: the Cron job and setup already in place start working as soon as this deploys, and Scout should show <b>Background refresh · Xm ago</b>.</p>", true) +
+        manualSec("22 Dec 2026 — Background refresh (v7)",
+          "<p class=\"update-when\">Previous pass. Scout freshness — no gate, sizing or journal rule changed.</p>" +
           "<p>Scout can now refresh on the server every 5 minutes while the app is closed: all saved coins are priced in one batched call, and deep evidence rotates through in priority order (open trades, watching plans and favourites first). Open the app and Scout shows <b>Background refresh · Xm ago</b> with verdicts already ready.</p>" +
           "<p>Price time and evidence time stay separate, so a fresh price never makes a verdict ready on its own. This needs the one-time server setup to be completed before it switches on; until then, and whenever the server cache is unavailable, the existing phone-side refresh works exactly as before.</p>", true) +
         manualSec("22 Dec 2026 — Fast prices first (v6)",
