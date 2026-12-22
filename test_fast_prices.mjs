@@ -41,7 +41,7 @@ check(runtime.includes('AbortSignal.timeout(timeoutMs)'), 'client requests bound
 
 /* --- honesty: batch price is not evidence --- */
 const applySrc = app.match(/function applyBatchQuotes\(result\)\{[\s\S]*?\n  \}/)[0];
-check(!applySrc.includes('lastFetchedAt'), 'applyBatchQuotes never touches lastFetchedAt (evidence timestamp)');
+check(!applySrc.includes('lastFetchedAt=') && !applySrc.includes('lastFetchedAt ='), 'applyBatchQuotes never writes lastFetchedAt (reads it only for the v8.2 newer-check)');
 check(!applySrc.includes('scoutPeekStatus'), 'applyBatchQuotes never touches scoutPeekStatus');
 check(applySrc.includes('m.quoteAt=at'), 'batch price stamped as quoteAt only');
 check(app.includes("'Price fresh · evidence queued'"), 'row label: price fresh, evidence queued');
@@ -79,7 +79,7 @@ check(fastEtaText(2, [0, 5000]) === 'under a minute left at current pace', 'ETA 
 check(fastEtaText(10, [1000]) === '' && fastEtaText(0, [0, 1]) === '', 'ETA empty without pace data');
 
 /* --- version + What's new + wiring --- */
-check(runtime.includes("window.CJ_VERSION = 'v8.1 · 22 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v8.2 · 22 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
 check(app.includes('22 Dec 2026 — Fast prices first (v6)'), "What's new entry for v6");
 check(pkg.scripts.test.includes('test_fast_prices.mjs'), 'npm test runs fast-prices suite');
 
