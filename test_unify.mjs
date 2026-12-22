@@ -133,7 +133,7 @@ check(winner(label, 'font-size').value === '13px', 'cascade: field label 13px');
 
 const navBtn = el('button', ['cmd-btn'], { ancestors: [{ tag: 'nav', classes: ['cmd-strip'] }] });
 check(winner(navBtn, 'min-height').value === '44px', 'cascade: main nav 44px target (not 34px)');
-check(winner(navBtn, 'border-radius').value === 'var(--sm-radius-control)', 'cascade: main nav soft radius');
+check(winner(navBtn, 'border-radius').value === '0', 'cascade: main nav plain text (v8.1 slim header)');
 
 const weekly = el('section', ['weekly-structure-panel']);
 check(winner(weekly, 'background').value === 'var(--panel)', 'cascade: Market weekly panel follows look (not hard-coded dark)');
@@ -186,15 +186,15 @@ check(runtime.includes("document.body.setAttribute('data-color-theme', look)"), 
 check(runtime.includes('background:var(--panel,#151a23)'), 'sign-in card look surface');
 check(runtime.includes('background:var(--accent,#ffbd4a);color:var(--on-accent,#241a00)'),
   'sign-in primary button accent/on-accent');
-check(runtime.includes('background:var(--green-bg,#103a2a);color:var(--green,#49e6a6)'),
-  'account badge green tokens');
+check(!runtime.includes('cj-account-avatar'), 'account circle removed from header (v8.1)');
+check(runtime.includes('cj-account-slot'), 'account detail mounts in More (v8.1)');
 check(runtime.includes('border-radius:24px') && runtime.includes('border-radius:999px'),
   'sign-in soft shapes kept');
 
 /* ---------- version + What's new ---------- */
-check(runtime.includes("window.CJ_VERSION = 'v8 · 22 Dec 2026'"), 'version v8');
+check(runtime.includes("window.CJ_VERSION = 'v8.1 · 22 Dec 2026'"), 'version v8');
 check(app.includes('One unified look (v8)'), "What's new v8");
-check(app.indexOf('One unified look (v8)') < app.indexOf('One-line Scout status (v7.2)'),
+check(app.indexOf('Slim header (v8.1)') < app.indexOf('One unified look (v8)'),
   "What's new newest first");
 check(pkg.scripts.test.includes('test_unify.mjs'), 'suite wired into npm test');
 

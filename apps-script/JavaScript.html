@@ -8864,8 +8864,7 @@
       ' aria-label="' + denseLabel + '" title="' + denseLabel + '">' +
       "<strong>" + esc(hero) + "</strong>" +
       (showLabel ? "<b>" + esc(session.label) + "</b>" : "") +
-      '<div class="budget-track" aria-hidden="true"><i style="width:' + (session.haltLoss ? 100 : session.usedPct) + '%"></i></div>' +
-      "<span>" + esc(sub) + "</span>" +
+      '<span class="budget-sub">' + esc(sub) + "</span>" +
       ticketRChip() +
       tipBtn("budget") +
       (hasTour
@@ -12829,7 +12828,7 @@
             storeText(" · trades live in your Google Sheet.</p></div>", " · trades are saved to your account.</p></div>") +
           '<button class="btn secondary more-updates" type="button" data-page="updates">Updates</button>' +
         "</div>" +
-        moreFilterRailHtml() +
+        '<div id="cj-account-slot"></div>' + moreFilterRailHtml() +
         '<div class="more-section-body">' + moreSectionBodyHtml() + "</div>" +
       "</div>"
     );
@@ -12841,8 +12840,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("22 Dec 2026 — Slim header (v8.1)",
+          "<p class=\"update-when\">Latest. Layout only — no gate, sizing or journal rule changed.</p>" +
+          "<p>The chunky top strip is gone. Tabs are plain text with an underline, and underneath sits one small line: <b>£ day left · cap · ticket R · Train</b>. The big account circle left the header — signed-in account and <b>Sign out</b> now live at the top of <b>More</b>.</p>", true) +
         manualSec("22 Dec 2026 — One unified look (v8)",
-          "<p class=\"update-when\">Latest. Look only — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Look only — no gate, sizing or journal rule changed.</p>" +
           "<p>Every tab now speaks the same design language: one card shape and spacing, pill buttons with proper 44px tap targets, ticket inputs that match the buttons beside them, one page-header style, and dialogs that all share the same corners. <b>Market</b> panels and the sign-in card finally follow whichever of your eight looks you picked — switch to Paper or Mono and they come with you instead of staying dark navy or teal.</p>", true) +
         manualSec("22 Dec 2026 — One-line Scout status (v7.2)",
           "<p class=\"update-when\">Previous pass. Scout layout — no gate, sizing or journal rule changed.</p>" +
@@ -15837,14 +15839,16 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       (thumbs ? '<span class="mp-thumb more-look-thumb">' + mpPic(coinDeskLayoutValue(), current, "scout", "rows") + "</span>" : "");
   }
 
+  /* SLIM-HEADER-1 (v8.1) · nav first as plain text tabs, then one small
+     muted money line underneath. The account badge no longer lives here;
+     signed-in account + sign out sit in More (#cj-account-slot). */
   function commandStripHtml() {
+    function tab(pg,label,extra){var on=page===pg||(pg==='settings'&&(page==='manual'||page==='trend'||page==='updates'));
+      return '<button type="button" class="cmd-btn '+(on?'on':'')+'" data-page="'+pg+'"'+(on?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';}
     return '<div class="cmd-strip" role="toolbar" aria-label="Main navigation">'+
-      '<button type="button" class="cmd-btn '+(page==='scout'?'on':'')+'" data-page="scout">SCOUT'+alBadgeHtml()+'</button>'+ 
-      '<button type="button" class="cmd-btn '+(page==='sizer'?'on':'')+'" data-page="sizer">SIZER</button>'+ 
-      '<button type="button" class="cmd-btn '+(page==='journal'?'on':'')+'" data-page="journal">JOURNAL</button>'+ 
-      '<button type="button" class="cmd-btn '+(page==='market'?'on':'')+'" data-page="market">MARKET</button>'+ 
-      '<button type="button" class="cmd-btn '+((page==='settings'||page==='manual'||page==='trend'||page==='updates')?'on':'')+'" data-page="settings">MORE</button>'+ 
-    '</div>'+alStripHtml();   // ALERT-LINE-1
+      tab('scout','SCOUT',alBadgeHtml())+tab('sizer','SIZER')+tab('journal','JOURNAL')+
+      tab('market','MARKET')+tab('settings','MORE')+
+    '</div>'+budgetBar(computeSession(state.trades, state.settings))+alStripHtml();   // ALERT-LINE-1
   }
   document.addEventListener("change", function (e) {
     if (e.target && e.target.id === "settings-theme") setColorTheme(e.target.value);
@@ -15928,7 +15932,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         bp.textContent = state.settings.coinTicker + " / " +
           String(state.settings.vsCurrency || "gbp").toUpperCase() + " · online";
       }
-      if (budget) budget.innerHTML = budgetBar(computeSession(state.trades, state.settings));
+      if (budget) budget.innerHTML = ""; /* SLIM-HEADER-1: money line renders under the nav */
       var banner = trainBanner();
       var command = commandStripHtml();
       if (page === "sizer") main.innerHTML = banner + command + trustBannersHtml() + renderSizer();
