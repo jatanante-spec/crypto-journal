@@ -25,17 +25,55 @@ function extractApp(name) {
   return m[0];
 }
 
-/* --- cron auth: service role only --- */
-const cronAuthOk = eval('(' + extract(fn, 'cronAuthOk').replace('function cronAuthOk', 'function') + ')');
-check(cronAuthOk('Bearer service-key-123', 'service-key-123') === true, 'cron auth accepts exact service-role bearer');
-check(cronAuthOk('Bearer user-jwt-456', 'service-key-123') === false, 'cron auth rejects regular user JWT');
-check(cronAuthOk('service-key-123', 'service-key-123') === false, 'cron auth requires Bearer scheme');
-check(cronAuthOk('Bearer service-key-123', '') === false, 'cron auth fails closed without injected key');
-check(cronAuthOk('', 'service-key-123') === false, 'cron auth rejects missing header');
+/* --- cron auth: service role only (v7 exact match + v7.1 verified JWT) --- */
+const cronAuthSrc = ['cronProjectRef', 'cronJwtPayload', 'cronAuthOk', 'cronSecretKeyFromJson', 'cronRestHeaders']
+  .map((n) => extract(fn, n)).join('\n');
+const { cronAuthOk, cronSecretKeyFromJson, cronRestHeaders } =
+  eval('(() => { ' + cronAuthSrc + '; return { cronAuthOk, cronSecretKeyFromJson, cronRestHeaders }; })()');
+const b64url = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const jwt = (payload) => b64url({ alg: 'HS256', typ: 'JWT' }) + '.' + b64url(payload) + '.fakesig';
+const PROJ_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
+const serviceJwt = jwt({ iss: 'supabase', ref: 'cvwdegezormxxhskojmf', role: 'service_role', iat: 1, exp: 9999999999 });
+check(cronAuthOk('Bearer service-key-123', 'service-key-123', PROJ_URL) === true, 'cron auth accepts exact service-role bearer');
+check(cronAuthOk('Bearer user-jwt-456', 'service-key-123', PROJ_URL) === false, 'cron auth rejects regular user JWT');
+check(cronAuthOk('service-key-123', 'service-key-123', PROJ_URL) === false, 'cron auth requires Bearer scheme');
+check(cronAuthOk('Bearer service-key-123', '', '') === false, 'cron auth fails closed with no key and no project url');
+check(cronAuthOk('', 'service-key-123', PROJ_URL) === false, 'cron auth rejects missing header');
+/* v7.1 regression: correct dashboard legacy key, injected copy differs. */
+check(cronAuthOk('Bearer ' + serviceJwt, 'some-different-injected-value', PROJ_URL) === true,
+  'v7.1: verified service_role JWT for this project accepted despite injected mismatch');
+check(cronAuthOk('Bearer ' + serviceJwt, '', PROJ_URL) === true,
+  'v7.1: service_role JWT accepted even if legacy env missing');
+check(cronAuthOk('Bearer ' + jwt({ ref: 'cvwdegezormxxhskojmf', role: 'authenticated', sub: 'u1' }), 'x', PROJ_URL) === false,
+  'v7.1: user (authenticated) JWT rejected');
+check(cronAuthOk('Bearer ' + jwt({ ref: 'cvwdegezormxxhskojmf', role: 'anon' }), 'x', PROJ_URL) === false,
+  'v7.1: anon JWT rejected');
+check(cronAuthOk('Bearer ' + jwt({ ref: 'otherprojectref0000', role: 'service_role' }), 'x', PROJ_URL) === false,
+  'v7.1: service_role JWT for another project rejected');
+check(cronAuthOk('Bearer ' + jwt({ role: 'service_role' }), 'x', PROJ_URL) === false,
+  'v7.1: service_role JWT without ref rejected');
+check(cronAuthOk('Bearer not.a.jwt', 'x', PROJ_URL) === false, 'v7.1: malformed JWT rejected');
+check(cronAuthOk('Bearer ' + serviceJwt, 'x', '') === false, 'v7.1: JWT path fails closed without SUPABASE_URL');
+check(cronAuthOk('Bearer ' + serviceJwt, 'x', 'https://example.com') === false,
+  'v7.1: JWT path fails closed for non-Supabase url');
+check(fn.includes('verify_jwt') && fn.includes('validates the bearer signature'),
+  'v7.1: verify_jwt reliance documented in code');
 check(fn.includes('operation === "cronRefreshV1"') && fn.includes('cronRefreshV1 requires the service role.'),
   'cronRefreshV1 dispatched behind service-role check');
-check(fn.includes('request.headers.get("authorization")') && fn.includes('Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")'),
-  'cron auth compares against injected SUPABASE_SERVICE_ROLE_KEY');
+check(fn.includes('request.headers.get("authorization")') && fn.includes('Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")') &&
+  fn.includes('Deno.env.get("SUPABASE_URL")'),
+  'cron auth gets injected key and project url');
+/* REST key choice: new secret key on apikey only, legacy keeps Bearer. */
+check(cronSecretKeyFromJson('{"default":"sb_secret_abc"}') === 'sb_secret_abc', 'secret key parsed from SUPABASE_SECRET_KEYS default');
+check(cronSecretKeyFromJson('{"other":"sb_secret_xyz"}') === 'sb_secret_xyz', 'secret key falls back to named sb_secret_ value');
+check(cronSecretKeyFromJson('not json') === '' && cronSecretKeyFromJson('') === '', 'secret key parse fails safe');
+const secretHeaders = cronRestHeaders({ serviceKey: 'legacy-jwt', secretKey: 'sb_secret_abc' });
+check(secretHeaders.apikey === 'sb_secret_abc' && !('Authorization' in secretHeaders),
+  'REST prefers secret key on apikey only, no Bearer');
+const legacyHeaders = cronRestHeaders({ serviceKey: 'legacy-jwt', secretKey: '' });
+check(legacyHeaders.apikey === 'legacy-jwt' && legacyHeaders.Authorization === 'Bearer legacy-jwt',
+  'REST legacy fallback keeps apikey + Bearer');
+check(fn.includes('cronSecretKeyFromJson(Deno.env.get("SUPABASE_SECRET_KEYS"))'), 'cronEnv reads SUPABASE_SECRET_KEYS');
 check(!fn.includes('legacy_state:'), 'cron never writes legacy_state');
 
 /* --- coin universe union + priority --- */
@@ -196,7 +234,8 @@ check(app.includes('maybeLoadMarketSnapshots()') && app.includes("if (page === \
 check(app.includes("bgSnapshots={status:'unavailable',at:'',count:0}"),
   'missing table feature-detects to phone queue fallback');
 check(app.includes('backgroundRefreshLabel()'), 'Scout progress card shows background label');
-check(runtime.includes("window.CJ_VERSION = 'v7 · 22 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v7.1 · 22 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(app.includes('22 Dec 2026 — Background refresh auth fix (v7.1)'), "What's new entry for v7.1");
 check(app.includes('22 Dec 2026 — Background refresh (v7)'), "What's new entry for v7");
 check(app.includes('needs the one-time server setup'), "What's new honest that setup is required");
 check(pkg.scripts.test.includes('test_server_cache.mjs'), 'npm test runs server-cache suite');
