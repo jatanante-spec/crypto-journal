@@ -74,7 +74,15 @@ async function searchCoins(query) {
  * without switching the active seat. Prefer this over full fetchLive for glance.
  */
 async function peekLive(coinId, vs, ticker) {
-  const market = await fetchMarket(coinId, vs, ticker);
+  // FAST-PRICES-1 (v6): market/closes/hourly run in parallel; market failure
+  // still fails the peek, closes/hourly failures degrade to empty as before.
+  const settled = await Promise.allSettled([
+    fetchMarket(coinId, vs, ticker),
+    fetchDailyCloses(coinId, vs, ticker),
+    fetchHourlyPack(coinId, vs, ticker, true),
+  ]);
+  if (settled[0].status === "rejected") throw settled[0].reason;
+  const market = settled[0].value;
   market.hourTrendSupport = null;
   market.hourlyFeed = null;
   market.hourlyOhlc = [];
@@ -84,13 +92,10 @@ async function peekLive(coinId, vs, ticker) {
   let hourlyVolumes = [];
   let hourlyAts = [];
   let atrHourly = 0;
-  try {
-    closes = await fetchDailyCloses(coinId, vs, ticker);
-  } catch (err) {
-    console.warn("peek closes failed: " + err);
-  }
-  try {
-    const hourPack = await fetchHourlyPack(coinId, vs, ticker);
+  if (settled[1].status === "fulfilled") closes = settled[1].value;
+  else console.warn("peek closes failed: " + settled[1].reason);
+  if (settled[2].status === "fulfilled") {
+    const hourPack = settled[2].value;
     hourly = hourPack.closes || [];
     hourlyVolumes = hourPack.volumes || [];
     hourlyAts = hourPack.ats || [];
@@ -99,9 +104,7 @@ async function peekLive(coinId, vs, ticker) {
     market.hourlyFeed = hourPack.feed || null;
     market.hourlyOhlc = (hourPack.ohlc || []).slice(-168);
     market.swing4h = hourPack.swing4h || null;   // SWING4H-1
-  } catch (err) {
-    console.warn("peek hourly failed: " + err);
-  }
+  } else console.warn("peek hourly failed: " + settled[2].reason);
   return {
     market: market,
     closes: closes,
@@ -180,7 +183,7 @@ function bpFeedReason_(err) {
   if(/timeout|timed out/i.test(s))return 'Provider request timed out.';
   return 'Provider request failed or returned no usable data.';
 }
-async function fetchHourlyPack(coinId, vs, ticker) {
+async function fetchHourlyPack(coinId, vs, ticker, skipVolumeOverlay) {
   const id=String(coinId||'solana'),cur=String(vs||'gbp').toLowerCase(),symbol=String(ticker||'SOL').toUpperCase(),attempts=[];
   function attach(p,source,status,note){
     p.swing4h=p.swing4h&&p.swing4h.length?{version:1,coinId:id,ticker:symbol,currency:cur,source:source,barAt:p.swing4h[p.swing4h.length-1][0],count:p.swing4h.length,bars:p.swing4h}:null;   // SWING4H-1
@@ -190,19 +193,19 @@ async function fetchHourlyPack(coinId, vs, ticker) {
     bpKrakenAsset_(id,symbol); // Shared canonical ID/ticker allowlist before either candle provider.
     const p=await fetchHourlyFromYahoo_(symbol,cur);
     if(!(p.atrHourly>0&&isFinite(p.atrHourly)))throw new Error('Hourly ATR invalid');
-    await cpOverlayVolume_(p,symbol,cur,'Yahoo');
+    if(skipVolumeOverlay){p.volumeSource={source:'Yahoo (own volume)',status:'FALLBACK',reason:'Coinbase overlay skipped on Scout peek'};}else await cpOverlayVolume_(p,symbol,cur,'Yahoo');
     attempts.push({source:'Yahoo',status:'READY'});
     return attach(p,'Yahoo hourly OHLC (GBP may use USD conversion)','READY','Candles and ATR come from the same hourly series. Quote/range can use a different provider. Yahoo GBP fallback may scale USD candles using its cached GBPUSD rate, not historical hourly FX.');
   }catch(e){attempts.push({source:'Yahoo',status:'FAILED',reason:bpFeedReason_(e)});}
   try {
     const p=await fetchHourlyFromKraken_(id,cur,symbol);
-    await cpOverlayVolume_(p,symbol,cur,'Kraken');
+    if(skipVolumeOverlay){p.volumeSource={source:'Kraken (own volume)',status:'FALLBACK',reason:'Coinbase overlay skipped on Scout peek'};}else await cpOverlayVolume_(p,symbol,cur,'Kraken');
     attempts.push({source:'Kraken',status:'READY'});
     return attach(p,'Kraken '+p.pair+' hourly OHLC','READY',p.fx?'USD exchange candles converted to GBP using one completed GBP/USD candle close at '+p.fx.at+'. This is not historical hourly FX adjustment or a native GBP market. Quote/range providers may differ.':'Native quote-currency exchange candles; no FX conversion. Candle and quote/range providers may differ.');
   }catch(e){attempts.push({source:'Kraken',status:'FAILED',reason:bpFeedReason_(e)});}
   try {
     const p=await fetchHourlyFromCoinGecko_(id,cur);
-    await cpOverlayVolume_(p,symbol,cur,'CoinGecko');
+    if(skipVolumeOverlay){p.volumeSource={source:'CoinGecko (own volume)',status:'FALLBACK',reason:'Coinbase overlay skipped on Scout peek'};}else await cpOverlayVolume_(p,symbol,cur,'CoinGecko');
     attempts.push({source:'CoinGecko',status:'PRICE_ONLY'});
     return attach(p,'CoinGecko hourly price observations','PRICE_ONLY','Chart prices refreshed, but genuine hourly candles were unavailable. No hourly ATR or stop/target proposal is invented.');
   }catch(e){attempts.push({source:'CoinGecko',status:'FAILED',reason:bpFeedReason_(e)});}
@@ -481,14 +484,22 @@ async function fetchDailyCloses(coinId, vs, ticker) {
   const id = String(coinId || "solana");
   const currency = String(vs || "gbp").toLowerCase();
   const symbol = String(ticker || "SOL").toUpperCase();
+  // FAST-PRICES-1: daily closes change once a day; reuse for 12h per isolate.
+  const cacheKey = "closes90:" + id + ":" + currency;
+  const hit = edgeCache.get(cacheKey);
+  if (hit) { try { const v = JSON.parse(hit); if (Array.isArray(v) && v.length >= 14) return v; } catch (_) {} }
   const errors = [];
   try {
-    return await fetchClosesFromCoinGecko_(id, currency);
+    const cg = await fetchClosesFromCoinGecko_(id, currency);
+    try { edgeCache.put(cacheKey, JSON.stringify(cg), 12 * 3600); } catch (_) {}
+    return cg;
   } catch (err) {
     errors.push(err.message);
   }
   try {
-    return (await fetchClosesFromYahoo_(symbol, currency)).slice(-60);
+    const yahoo = (await fetchClosesFromYahoo_(symbol, currency)).slice(-60);
+    try { edgeCache.put(cacheKey, JSON.stringify(yahoo), 12 * 3600); } catch (_) {}
+    return yahoo;
   } catch (err) {
     errors.push(err.message);
   }
@@ -551,7 +562,7 @@ async function fetchClosesFromCoinGecko_(id, currency) {
     encodeURIComponent(id) +
     "/market_chart?vs_currency=" +
     encodeURIComponent(currency) +
-    "&days=365";
+    "&days=90";
   const data = await fetchJson_(url);
   const prices = data.prices || [];
   if (!prices.length) throw new Error("CoinGecko market_chart returned no prices.");
@@ -727,18 +738,18 @@ async function fetchJson_(url) {
   if (demoKey && url.indexOf("coingecko.com") !== -1) {
     headers["x-cg-demo-api-key"] = demoKey;
   }
-  const options = { redirect: "follow", headers: headers };
+  const options = { redirect: "follow", headers: headers, signal: AbortSignal.timeout(8000) }; // FAST-PRICES-1
   let res = await fetch(url, options);
   let code = res.status;
   // Free CoinGecko is strict — back off harder before Yahoo fallback.
   if (code === 429) {
     await sleep(2500);
-    res = await fetch(url, options);
+    res = await fetch(url, Object.assign({}, options, { signal: AbortSignal.timeout(8000) }));
     code = res.status;
   }
   if (code === 429) {
     await sleep(4000);
-    res = await fetch(url, options);
+    res = await fetch(url, Object.assign({}, options, { signal: AbortSignal.timeout(8000) }));
     code = res.status;
   }
   const text = await res.text();
@@ -988,12 +999,61 @@ function validateMarketArgs(args) {
   return [coinId, vs, ticker];
 }
 
+/**
+ * FAST-PRICES-1 (v6) · batch quote pass. One CoinGecko /coins/markets call
+ * prices up to 50 coins (ids= list); larger lists chunk sequentially.
+ * Price/range/change only — this never supplies evidence, so a fresh batch
+ * price cannot make a verdict ready. Versioned operation name: old clients
+ * never call it, new clients feature-detect the error and fall back.
+ */
+async function batchQuotesV1(coins, vs) {
+  const currency = String(vs || "gbp").toLowerCase();
+  if (!/^(gbp|usd|eur)$/.test(currency)) throw new Error("Unsupported quote currency.");
+  const wanted = [];
+  const seen = {};
+  (Array.isArray(coins) ? coins : []).slice(0, 200).forEach((c) => {
+    const id = cleanText(c && c.id, "", 80).toLowerCase();
+    const ticker = cleanText(c && c.ticker, "", 16).toUpperCase();
+    if (!/^[a-z0-9-]{2,60}$/.test(id) || !/^[A-Z0-9]{2,12}$/.test(ticker) || seen[id]) return;
+    seen[id] = 1;
+    wanted.push({ id: id, ticker: ticker });
+  });
+  if (!wanted.length) throw new Error("batchQuotesV1 needs at least one valid coin.");
+  const byId = {};
+  for (let i = 0; i < wanted.length; i += 50) {
+    const chunk = wanted.slice(i, i + 50);
+    const url = "https://api.coingecko.com/api/v3/coins/markets?vs_currency=" +
+      encodeURIComponent(currency) + "&ids=" +
+      chunk.map((c) => encodeURIComponent(c.id)).join(",") +
+      "&price_change_percentage=24h,7d,14d,30d&per_page=250";
+    const rows = await fetchJson_(url);
+    (Array.isArray(rows) ? rows : []).forEach((row) => { if (row && row.id) byId[String(row.id).toLowerCase()] = row; });
+  }
+  const quotes = [], missing = [];
+  wanted.forEach((c) => {
+    const row = byId[c.id];
+    if (!row || !(Number(row.current_price) > 0)) { missing.push(c.ticker); return; }
+    quotes.push({
+      id: c.id, ticker: c.ticker,
+      price: Number(row.current_price),
+      high24h: Number(row.high_24h), low24h: Number(row.low_24h),
+      change24h: n_(row.price_change_percentage_24h_in_currency || row.price_change_percentage_24h, 4),
+      change7d: n_(row.price_change_percentage_7d_in_currency, 4),
+      change14d: n_(row.price_change_percentage_14d_in_currency, 4),
+      change30d: n_(row.price_change_percentage_30d_in_currency, 4),
+      source: "CoinGecko batch",
+    });
+  });
+  return { version: 1, quotes: quotes, missing: missing, at: new Date().toISOString() };
+}
+
 async function dispatchMarket(operation, args) {
   if (operation === "searchCoins") {
     const query = cleanText(Array.isArray(args) ? args[0] : "", "", 80);
     if (query.length < 1) return [];
     return searchCoins(query);
   }
+  if (operation === "batchQuotesV1") return batchQuotesV1(Array.isArray(args) ? args[0] : [], Array.isArray(args) ? args[1] : "gbp");
   const normalized = validateMarketArgs(args);
   if (operation === "peekLive") return peekLive(...normalized);
   if (operation === "fetchLive") return fetchLive(...normalized);

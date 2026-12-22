@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v5 · 22 Dec 2026';
+  window.CJ_VERSION = 'v6 · 22 Dec 2026';
 
   var PROJECT_URL = 'https://cvwdegezormxxhskojmf.supabase.co';
   var MARKET_FUNCTION_PATH = '/functions/v1/market-data';
@@ -185,7 +185,11 @@
     if (session && session.access_token) headers.set('Authorization', 'Bearer ' + session.access_token);
     if (options.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 
-    var response = await fetch(PROJECT_URL + path, Object.assign({}, options, { headers: headers }));
+    var timeoutMs = options.timeoutMs || (path.indexOf(MARKET_FUNCTION_PATH) === 0 ? 45000 : 30000);
+    var fetchOptions = Object.assign({}, options, { headers: headers });
+    delete fetchOptions.timeoutMs;
+    if (!fetchOptions.signal && typeof AbortSignal !== 'undefined' && AbortSignal.timeout) fetchOptions.signal = AbortSignal.timeout(timeoutMs); // FAST-PRICES-1: no request hangs forever
+    var response = await fetch(PROJECT_URL + path, fetchOptions);
     var text = await response.text();
     var body = null;
     try { body = text ? JSON.parse(text) : null; } catch (_) { body = text; }
@@ -621,7 +625,7 @@
     if (method === 'saveJournalState') return saveJournalState(args[0] || {});
     if (method === 'deleteSavedPlan') return deleteSavedPlan(args[0]);
     if (method === 'syncCoinLibrary') return syncCoinLibrary(args[0] || {});
-    if (method === 'searchCoins' || method === 'peekLive' || method === 'fetchLive') {
+    if (method === 'searchCoins' || method === 'peekLive' || method === 'fetchLive' || method === 'batchQuotesV1') {
       return callMarketFunction(method, args);
     }
     throw new Error('Unsupported development backend method: ' + method);
