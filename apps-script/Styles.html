@@ -12224,5 +12224,29 @@ body.command-strip-mode #main .btn.secondary,body.command-strip-mode #main .btn.
 .polish-sticky-bar{border-radius:var(--sm-radius-pill);padding:8px 8px 8px 16px;background:var(--panel)}
 /* Visible focus in every look */
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* SCOUT-ONE-LINE-1 (v7.2) · ultra-minimal one-line Scout status bar.
+   Colours from existing look tokens only; no hard-coded hex. */
+#main .scout-refresh-progress.srp-oneline{margin:2px 0 6px;padding:0;border:0;background:transparent}
+#main #scout-refresh-progress-host button.srp-line{display:flex;align-items:center;gap:8px;width:100%;min-height:44px!important;padding:6px 2px!important;border:0!important;background:transparent!important;color:var(--text);font-size:13px!important;text-align:left;cursor:pointer;white-space:normal}
+#main .srp-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--muted)}
+#main .srp-oneline.tone-ok .srp-dot{background:var(--green)}
+#main .srp-oneline.tone-warn .srp-dot{background:var(--yellow)}
+#main .srp-oneline.tone-bad .srp-dot{background:var(--red)}
+#main .srp-oneline.tone-run .srp-dot{background:var(--accent)}
+#main .srp-line-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#main .srp-chevron{flex:0 0 auto;color:var(--muted);font-size:12px}
+#main .srp-hair{height:2px;background:var(--line);border-radius:99px;overflow:hidden}
+#main .srp-hair i{display:block;height:100%;background:var(--accent);transition:width .3s ease}
+#main .srp-oneline.tone-ok .srp-hair i{background:var(--green)}
+#main .srp-oneline.tone-warn .srp-hair i{background:var(--yellow)}
+#main .srp-oneline.tone-bad .srp-hair i{background:var(--red)}
+#main .srp-expanded{padding:10px;border:1px solid var(--line);border-radius:var(--sm-radius-panel,18px);background:var(--panel);margin-top:8px}
+#main .srp-expanded[hidden]{display:none}
+#main #scout-refresh-progress-host .srp-expanded button{min-height:44px!important;padding:8px 14px!important;font-size:13px!important;border-radius:var(--sm-radius-pill,999px)}
+#main #scout-refresh-progress-host .srp-expanded .srp-option{min-height:44px;font-size:13px}
+#main .srp-expanded .srp-detail{font-size:12.5px}
+#main .srp-expanded strong{font-size:13px}
+#main .srp-expanded small{font-size:12px}
 </style>
 <script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a53cc465dbd5db2b',t:'MTc5MzU1NTY5Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a53cc465dbd5db2b',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>
