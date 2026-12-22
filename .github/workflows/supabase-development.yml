@@ -45,7 +45,7 @@ jobs:
           fi
 
       - name: Preview pending development migrations
-        run: supabase db push --db-url "$SUPABASE_DB_URL" --dry-run
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --dry-run --yes
 
       - name: Apply development migrations
-        run: supabase db push --db-url "$SUPABASE_DB_URL"
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --yes
