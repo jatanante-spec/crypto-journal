@@ -149,7 +149,7 @@ check(!app.includes('budget-track'),'budget track removed');
 check(runtime.includes("getElementById('cj-account-slot')"),'runtime mounts account in More');
 check(runtime.includes('cj-account-signout') && runtime.includes('signOut()'),'sign out preserved');
 check(!runtime.includes('cj-account-avatar') && !runtime.includes('>CT<'),'CT circle gone');
-check(runtime.includes("window.CJ_VERSION = 'v8.3 · 23 Dec 2026'"),'version v8.1');
+check(runtime.includes("window.CJ_VERSION = 'v8.4 · 23 Dec 2026'"),'version v8.1');
 check(app.includes('Slim header (v8.1)'),"What's new v8.1");
 check(pkg.scripts.test.includes('test_slim_header.mjs'),'suite wired into npm test');
 console.log(`\n${pass} passed, ${fail} failed`);

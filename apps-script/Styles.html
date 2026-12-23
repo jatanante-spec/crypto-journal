@@ -12485,4 +12485,11 @@ body.command-strip-mode #cj-account-slot:empty{display:none!important}
 @keyframes scout-row-flash{0%{background:var(--green-bg)}100%{background:transparent}}
 body.command-strip-mode #main .triage-unified-row.scout-row-flash{animation:scout-row-flash 1.4s ease-out!important;box-shadow:inset 3px 0 0 var(--green)!important}
 @media (prefers-reduced-motion:reduce){body.command-strip-mode #main .triage-unified-row.scout-row-flash{animation:none!important;background:var(--green-bg)!important}}
+
+/* COIN-PROGRESS-1 (v8.4) · indeterminate hairline under the updating coin.
+   Token colours only, so all eight looks inherit. Sweep, never a fake %. */
+@keyframes scout-coin-sweep{0%{transform:translateX(-110%)}100%{transform:translateX(320%)}}
+body.command-strip-mode #main .scout-coin-progress{height:3px!important;border-radius:99px!important;overflow:hidden!important;background:var(--line)!important;margin:8px 2px 2px!important}
+body.command-strip-mode #main .scout-coin-progress i{display:block!important;height:100%!important;width:32%!important;border-radius:99px!important;background:var(--accent)!important;animation:scout-coin-sweep 1.2s ease-in-out infinite!important}
+@media (prefers-reduced-motion:reduce){body.command-strip-mode #main .scout-coin-progress i{animation:none!important;width:100%!important;opacity:.55!important}}
 </style>
