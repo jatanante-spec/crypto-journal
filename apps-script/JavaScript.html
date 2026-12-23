@@ -12843,8 +12843,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("23 Dec 2026 — Style fix (v8.6.1)",
+          "<p class=\"update-when\">Latest. Fix only — no gate, sizing or journal rule changed.</p>" +
+          "<p>Sorry — v8.6 put its new styles after the closing style tag, so the phone printed the raw CSS as text across the top of Scout. The styles are back inside the tag where they belong, and the build now refuses to ship if anything ever lands after it again.</p>", true) +
         manualSec("23 Dec 2026 — Refreshing section (v8.6)",
-          "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
           "<p>While a refresh runs, the coins being worked on now sit in a small <b>Refreshing now</b> section at the top of Scout — the active coin sweeping, the next few queued under it — so you watch them tick over without scrolling down to find them. Your normal list underneath is unchanged, and the section disappears when the run finishes.</p>", true) +
         manualSec("23 Dec 2026 — Queued coins marked (v8.5)",
           "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +

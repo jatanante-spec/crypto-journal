@@ -37,7 +37,7 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.6 · 23 Dec 2026'"),'version v8.6');
+check(runtime.includes("window.CJ_VERSION = 'v8.6.1 · 23 Dec 2026'"),'version v8.6');
 check(app.includes('Refreshing section (v8.6)')&&app.indexOf('Refreshing section (v8.6)')<app.indexOf('Queued coins marked (v8.5)'),"What's new v8.6 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
