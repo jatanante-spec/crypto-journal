@@ -12843,6 +12843,8 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("23 Dec 2026 — Clean build (v8.3)",
+          "Removed two copied browser-check scripts that did not belong in the app, and added a build guard so they cannot sneak back in. No trading or refresh behaviour changes."),
         manualSec("22 Dec 2026 — Visible refresh (v8.2)",
           "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
           "<p>Refreshing now shows its work: each coin <b>flashes</b> as its evidence lands, the bar names the coin being refreshed (<b>Evidence: BTC · 12/43</b>), the list order stays put until the run finishes, and the 24h change stays visible labelled <b>price fresh</b> instead of blanking. Background prices also tick in every minute while Scout is open, instead of only when you leave and come back.</p>", true) +
@@ -18335,4 +18337,3 @@ function triageProposalOpen(ticker){
   if(host)host.innerHTML='<section style="padding:10px">'+triageProposalHtml(ticker)+'</section>';
 }
 </script>
-<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a53ce8b9687fb37c',t:'MTc5MzU1NzE4MA=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a53ce8b9687fb37c',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script>

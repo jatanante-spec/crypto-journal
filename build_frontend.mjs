@@ -44,6 +44,15 @@ if (output.includes(stylesMarker) || output.includes(javascriptMarker)) {
   throw new Error('An Apps Script include marker remains in the static output.');
 }
 
+/* Copied Cloudflare browser-check scripts once rode along at the end of both
+   source files. They are deployment artefacts, never app code: fail the
+   build rather than shipping a hidden iframe and stale challenge request. */
+for (const marker of ['/cdn-cgi/challenge-platform/', '__CF$cv$params']) {
+  if (output.includes(marker)) {
+    throw new Error(`Copied browser-check artefact remains in the static output: ${marker}`);
+  }
+}
+
 const outDir = path.join(root, 'dist');
 await mkdir(outDir, { recursive: true });
 await writeFile(path.join(outDir, 'index.html'), output, 'utf8');
