@@ -16,7 +16,8 @@ const sumSrc=app.match(/  function scoutStatusSummary\([\s\S]*?\n  \}/)[0];
 const scoutStatusSummary=eval('('+sumSrc.trim()+')');
 const base={running:true,total:43,settled:12,done:12,failed:0,cancelled:0,interrupted:0,paused:false,stopped:false,batchState:'done',batchCount:42,bgAgeMs:null,bgAgeText:'',bgStatus:'unavailable',bgCount:0,libraryCount:43,staleMs:900000,activeTicker:'BTC'};
 check(scoutStatusSummary(base).text==='Evidence: BTC · 12/43','bar names active coin with count');
-check(scoutStatusSummary({...base,activeTicker:''}).text==='Prices 42/43 · evidence refreshing','no active coin keeps prices line');
+check(scoutStatusSummary({...base,activeTicker:'',nextTicker:'ADA'}).text==='Next: ADA · 12/43','gap names next coin (v8.5)');
+check(scoutStatusSummary({...base,activeTicker:''}).text==='Prices 42/43 · evidence refreshing','no active or next coin keeps prices line');
 check(scoutStatusSummary({...base,paused:true}).text.startsWith('Waiting for provider'),'provider pause still wins');
 check(app.includes('activeTicker:scoutActiveTicker()'),'status inputs carry active ticker');
 /* flash */
@@ -51,7 +52,7 @@ const applyBatchQuotes=eval('('+applySrc.replace('function applyBatchQuotes','fu
 const applied=applyBatchQuotes({at:'2026-12-22T23:45:00.000Z',quotes:[{ticker:'BTC',price:90,change24h:-1},{ticker:'ADA',price:2,change24h:3}]});
 check(applied===1&&state.books.BTC.market.price===100,'late batch does not jump fresher coin backwards');
 check(state.books.ADA.market.price===2&&state.books.ADA.market.quoteAt==='2026-12-22T23:45:00.000Z','batch still applies to stale coin');
-check(runtime.includes("window.CJ_VERSION = 'v8.4 · 23 Dec 2026'"),'version v8.2');
+check(runtime.includes("window.CJ_VERSION = 'v8.5 · 23 Dec 2026'"),'version v8.5');
 check(app.includes('Visible refresh (v8.2)')&&app.indexOf('Visible refresh (v8.2)')<app.indexOf('Slim header (v8.1)'),"What's new v8.2 newest");
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

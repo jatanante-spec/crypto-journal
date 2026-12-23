@@ -12236,11 +12236,6 @@ body.command-strip-mode #main .btn.secondary,body.command-strip-mode #main .btn.
 #main .srp-oneline.tone-run .srp-dot{background:var(--accent)}
 #main .srp-line-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #main .srp-chevron{flex:0 0 auto;color:var(--muted);font-size:12px}
-#main .srp-hair{height:2px;background:var(--line);border-radius:99px;overflow:hidden}
-#main .srp-hair i{display:block;height:100%;background:var(--accent);transition:width .3s ease}
-#main .srp-oneline.tone-ok .srp-hair i{background:var(--green)}
-#main .srp-oneline.tone-warn .srp-hair i{background:var(--yellow)}
-#main .srp-oneline.tone-bad .srp-hair i{background:var(--red)}
 #main .srp-expanded{padding:10px;border:1px solid var(--line);border-radius:var(--sm-radius-panel,18px);background:var(--panel);margin-top:8px}
 #main .srp-expanded[hidden]{display:none}
 #main #scout-refresh-progress-host .srp-expanded button{min-height:44px!important;padding:8px 14px!important;font-size:13px!important;border-radius:var(--sm-radius-pill,999px)}
@@ -12492,4 +12487,6 @@ body.command-strip-mode #main .triage-unified-row.scout-row-flash{animation:scou
 body.command-strip-mode #main .scout-coin-progress{height:3px!important;border-radius:99px!important;overflow:hidden!important;background:var(--line)!important;margin:8px 2px 2px!important}
 body.command-strip-mode #main .scout-coin-progress i{display:block!important;height:100%!important;width:32%!important;border-radius:99px!important;background:var(--accent)!important;animation:scout-coin-sweep 1.2s ease-in-out infinite!important}
 @media (prefers-reduced-motion:reduce){body.command-strip-mode #main .scout-coin-progress i{animation:none!important;width:100%!important;opacity:.55!important}}
+/* COIN-PROGRESS-2 (v8.5) · queued/retrying coins: faint static hairline. */
+body.command-strip-mode #main .scout-coin-progress.is-queued i{animation:none!important;width:100%!important;background:var(--muted)!important;opacity:.35!important}
 </style>
