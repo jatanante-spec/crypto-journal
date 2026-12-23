@@ -16,6 +16,14 @@ const [index, styles, javascript, runtime] = await Promise.all([
   read('dev/supabase_runtime.js')
 ]);
 
+/* Styles.html must be exactly one <style> element: CSS appended after
+   </style> renders as visible page text (v8.6 leak). Fail the build. */
+if (!styles.trimStart().startsWith('<style>') || !styles.trimEnd().endsWith('</style>') ||
+    (styles.match(/<style[\s>]/g) || []).length !== 1 ||
+    (styles.match(/<\/style>/g) || []).length !== 1) {
+  throw new Error('apps-script/Styles.html is not a single intact <style> element; CSS outside it would leak as page text.');
+}
+
 const stylesMarker = "<?!= include('Styles'); ?>";
 const javascriptMarker = "<?!= include('JavaScript'); ?>";
 if (!index.includes(stylesMarker) || !index.includes(javascriptMarker)) {
