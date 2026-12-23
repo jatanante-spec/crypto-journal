@@ -37,8 +37,8 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.5 · 23 Dec 2026'"),'version v8.5');
-check(app.includes('Queued coins marked (v8.5)')&&app.indexOf('Queued coins marked (v8.5)')<app.indexOf('Per-coin progress (v8.4)'),"What's new v8.5 newest");
+check(runtime.includes("window.CJ_VERSION = 'v8.6 · 23 Dec 2026'"),'version v8.6');
+check(app.includes('Refreshing section (v8.6)')&&app.indexOf('Refreshing section (v8.6)')<app.indexOf('Queued coins marked (v8.5)'),"What's new v8.6 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
@@ -55,5 +55,29 @@ check(act.text==='Evidence: SOL · 1/3','active coin named even with fresh backg
 check(!app.includes('srp-hair'),'no top hairline anywhere');
 check(app.includes('nextTicker:scoutNextTicker()'),'status inputs carry next ticker');
 check(layer.includes('is-queued')&&layer.includes('var(--muted)'),'queued faint token style');
+/* v8.6 refreshing section: screenshot state Evidence IMX 10/28, top coins
+   not in job. Section pins active+queued above list, caps at 5, vanishes
+   when done; main list untouched. */
+const secSrc=app.match(/  function scoutRefreshingSectionHtml\(\)\{[\s\S]*?\n  \}/)[0];
+let scoutPeekQueue=[];
+const scoutRefreshingSectionHtml=eval('('+secSrc.trim()+')');
+triageJob={items:{AAVE:'done',IMX:'active',SOL:'queued',INJ:'queued',ADA:'retrying',BTC:'queued',ETH:'queued',XRP:'queued'}};
+scoutPeekQueue=['SOL','INJ','ADA','BTC','ETH','XRP'];scoutPeekInflight={IMX:true};
+const sec=scoutRefreshingSectionHtml();
+check(sec.includes('Refreshing now')&&sec.includes('scout-refreshing-section'),'section labelled Refreshing now');
+check(sec.indexOf('IMX')<sec.indexOf('SOL')&&sec.indexOf('SOL')<sec.indexOf('INJ'),'active first, then queue order');
+check(sec.includes('IMX updating')&&sec.includes('SOL queued'),'active sweeping, queued faint in section');
+check((sec.match(/srs-row/g)||[]).length===5&&sec.includes('+2 more queued'),'capped at 5 mini rows with remainder count');
+check(!sec.includes('AAVE'),'done/non-job coin not in section');
+triageJob={items:{IMX:'done',SOL:'done'}};scoutPeekQueue=[];scoutPeekInflight={};
+check(scoutRefreshingSectionHtml()==='','section disappears when job done');
+triageJob=null;check(scoutRefreshingSectionHtml()==='','no job, no section');
+triageJob={items:{ADA:'queued',SOL:'queued'}};scoutPeekQueue=['SOL','ADA'];
+check(scoutRefreshingSectionHtml().indexOf('SOL')<scoutRefreshingSectionHtml().indexOf('ADA'),'gap state: next queued coin leads section');
+check(app.includes("scoutRefreshingSectionHtml():'')+triageResultsHtml(rows,findRows)"),'section above main list, list itself unchanged');
+check(app.includes("unifiedScoutScope!=='find'"),'section hidden in find scope');
+const secLayer=styles.slice(styles.indexOf('COIN-PROGRESS-3'));
+check(secLayer.includes('var(--panel)')&&secLayer.includes('var(--line)')&&secLayer.includes('var(--muted)'),'section token colours');
+check(!/#[0-9a-fA-F]{3,8}\b/.test(secLayer.replace(/\/\*[\s\S]*?\*\//g,'')),'section no hard-coded hex');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

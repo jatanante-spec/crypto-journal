@@ -12843,8 +12843,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
-        manualSec("23 Dec 2026 — Queued coins marked (v8.5)",
+        manualSec("23 Dec 2026 — Refreshing section (v8.6)",
           "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p>While a refresh runs, the coins being worked on now sit in a small <b>Refreshing now</b> section at the top of Scout — the active coin sweeping, the next few queued under it — so you watch them tick over without scrolling down to find them. Your normal list underneath is unchanged, and the section disappears when the run finishes.</p>", true) +
+        manualSec("23 Dec 2026 — Queued coins marked (v8.5)",
+          "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
           "<p>Progress now lives on the coins, not the top bar: the coin updating sweeps, <b>queued coins carry a faint hairline</b> so you can spot them anywhere in the list, and the top line names the coin (<b>Evidence: ADA</b>, or <b>Next: SOL</b> in the gap between coins) with <b>no bar up top</b>.</p>", true) +
         manualSec("23 Dec 2026 — Per-coin progress (v8.4)",
           "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
@@ -15362,6 +15365,33 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(st==='active'||scoutPeekInflight[t])return '<div class="scout-coin-progress" role="progressbar" aria-label="'+esc(t)+' updating" aria-busy="true"><i></i></div>';
     if(st==='queued'||st==='retrying')return '<div class="scout-coin-progress is-queued" role="img" aria-label="'+esc(t)+' queued"><i></i></div>';
     return '';
+  }
+  /* COIN-PROGRESS-3 (v8.6) · refreshing section pinned above the list
+     while a job runs, so the action is never below the fold. Active coin
+     first, then queued in queue order, capped at 5 mini rows. The main
+     list underneath is untouched (coins stay in it too — the section is
+     labelled so the repeat reads as a spotlight, not a duplicate), and
+     the section disappears by itself when nothing is active or queued. */
+  function scoutRefreshingSectionHtml(){
+    if(!triageJob)return '';
+    var items=triageJob.items||{},order=[],seen={};
+    var push=function(t){if(t&&!seen[t]&&(items[t]==='active'||items[t]==='queued'||items[t]==='retrying'||scoutPeekInflight[t])){seen[t]=1;order.push(t);}};
+    Object.keys(scoutPeekInflight||{}).forEach(push);
+    Object.keys(items).forEach(function(t){if(items[t]==='active')push(t);});
+    (scoutPeekQueue||[]).forEach(push);
+    Object.keys(items).forEach(push);
+    if(!order.length)return '';
+    var shown=order.slice(0,5),more=order.length-shown.length;
+    var rows=shown.map(function(t){
+      var active=items[t]==='active'||!!scoutPeekInflight[t];
+      var bar=active
+        ?'<div class="scout-coin-progress" role="progressbar" aria-label="'+esc(t)+' updating" aria-busy="true"><i></i></div>'
+        :'<div class="scout-coin-progress is-queued" role="img" aria-label="'+esc(t)+' queued"><i></i></div>';
+      return '<div class="srs-row"><span class="srs-coin"><b>'+esc(t)+'</b><small>'+(active?'Updating · evidence…':items[t]==='retrying'?'Queued · automatic retry':'Queued')+'</small></span>'+bar+'</div>';
+    }).join('');
+    return '<section class="scout-refreshing-section" aria-label="Refreshing now">'+
+      '<p class="srs-head">Refreshing now</p>'+rows+
+      (more>0?'<p class="srs-more">+'+more+' more queued</p>':'')+'</section>';
   }
   function triageQueueText(){var c=triageJobCounts();return (c.total?triageProgressLabel()+' · ':'')+scoutPeekCount()+' active · '+scoutPeekQueue.length+' queued'+(triagePaused?' · waiting for provider cooldown; continuing automatically':'')+(watchlistToast?' · '+watchlistToast:'');}
   function triageCancelQueue(){
@@ -17979,7 +18009,7 @@ function triageUnfoldHtml(r, o){
     document.getElementById('triage-count-review').textContent=state.settings.watchlist.length;document.getElementById('triage-count-all').textContent=triageCache.length;document.getElementById('triage-count-quality').textContent=triageCache.filter(function(r){return !r.context.ready;}).length;document.getElementById('triage-count-ready').textContent=triageCache.filter(function(r){return r.context.ready&&!r.mismatch;}).length;document.getElementById('triage-count-draft').textContent=triageCache.filter(function(r){return r.mismatch;}).length;
     document.querySelectorAll('[data-action="triage-scope"]').forEach(function(b){b.classList.toggle('on',b.dataset.scope===unifiedScoutScope);b.setAttribute('aria-selected',b.dataset.scope===unifiedScoutScope);});document.querySelectorAll('[data-action="triage-filter"]').forEach(function(b){b.classList.toggle('on',b.dataset.filter===triageFilter);b.setAttribute('aria-pressed',b.dataset.filter===triageFilter);});document.querySelectorAll('[data-action="triage-kind"]').forEach(function(b){b.classList.toggle('on',b.dataset.kind===triageKind);b.setAttribute('aria-pressed',b.dataset.kind===triageKind);});var sort=document.getElementById('triage-sort');if(sort)sort.value=triageSort;
     if(!scoutJobRunning())triageFrozenOrder=null;
-    var html=triageResultsHtml(rows,findRows);el.innerHTML=html||'<p class="triage-empty"><b>No records match this view.</b><br>Change the scope, search or filter. No result is also useful information.</p>';
+    var html=(unifiedScoutScope!=='find'&&!String(triageQuery||'').trim()?scoutRefreshingSectionHtml():'')+triageResultsHtml(rows,findRows);el.innerHTML=html||'<p class="triage-empty"><b>No records match this view.</b><br>Change the scope, search or filter. No result is also useful information.</p>';
     el.scrollTop=oldScroll;
     Object.keys(scoutFlashUntil).forEach(function(t){
       if(scoutFlashUntil[t]>Date.now()){var fr=el.querySelector('.triage-unified-row[data-ticker="'+t+'"]');if(fr)fr.classList.add('scout-row-flash');}

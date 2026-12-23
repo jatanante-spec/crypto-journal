@@ -76,7 +76,7 @@ check(app.includes('t.closedAt = new Date().toISOString()'), 'close date stamped
 check(app.includes('listHtml += insightPanelHtml();'), 'insight panel placed in Journal after Closed stats');
 check(app.indexOf('closedStatsPanel(stats') < app.indexOf('insightPanelHtml();'), 'insight below closed stats');
 check(styles.includes('.insight-panel') && styles.includes('.insight-bars'), 'insight styles present');
-check((runtime.match(/window\.CJ_VERSION = 'v8.5 · 23 Dec 2026'/g) || []).length === 1, 'version v4 single source');
+check((runtime.match(/window\.CJ_VERSION = 'v8.6 · 23 Dec 2026'/g) || []).length === 1, 'version v4 single source');
 check(app.includes('Insight (v4)') && app.indexOf('Insight (v4)') < app.indexOf('Polish (v3)'), "What's new v4 newest first");
 check(pkg.scripts.test.includes('test_insight.mjs'), 'npm test runs insight suite');
 
