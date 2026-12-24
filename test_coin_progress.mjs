@@ -37,8 +37,8 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.7 · 24 Dec 2026'"),'version v8.6');
-check(app.includes('Progress inside the coin (v8.7)')&&app.indexOf('Progress inside the coin (v8.7)')<app.indexOf('Style fix (v8.6.1)'),"What's new v8.7 newest");
+check(runtime.includes("window.CJ_VERSION = 'v8.8 · 24 Dec 2026'"),'version v8.6');
+check(app.includes('Updating coin at the top (v8.8)')&&app.indexOf('Updating coin at the top (v8.8)')<app.indexOf('Progress inside the coin (v8.7)'),"What's new v8.8 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
@@ -110,5 +110,50 @@ const jumpLayer=styles.slice(styles.indexOf('COIN-PROGRESS-4'));
 check(jumpLayer.includes('srp-chevron-btn')&&jumpLayer.includes('min-height:44px'),'chevron is a 44px target');
 check(jumpLayer.includes('scout-jump-highlight')&&jumpLayer.includes('var(--accent)'),'highlight uses look tokens');
 check(!/#[0-9a-fA-F]{3,8}\b/.test(jumpLayer.replace(/\/\*[\s\S]*?\*\//g,'')),'jump layer no hard-coded hex');
+
+/* v8.8 updating coin temporarily at the top. Screenshot state 2026-12-24
+   21:04: Evidence: JASMY · 6/20, JASMY updating mid-list between IMX
+   (done) and LINK (queued). JASMY's real row must move to the very top,
+   LINK takes over when JASMY finishes, no duplicate, no separate box. */
+const pinSrc=app.match(/  function scoutPinUpdatingFirst\(rows,topTicker\)\{[\s\S]*?\n  \}/)[0];
+const scoutPinUpdatingFirst=eval('('+pinSrc.trim()+')');
+const tickers=rs=>rs.map(r=>r.pair.ticker).join(',');
+const list=[row('IMX'),row('JASMY'),row('LINK'),row('LTC')];
+check(tickers(scoutPinUpdatingFirst(list,'JASMY'))==='JASMY,IMX,LINK,LTC','screenshot: updating JASMY moves to very top, rest keep order');
+check(scoutPinUpdatingFirst(list,'JASMY').length===list.length&&new Set(tickers(scoutPinUpdatingFirst(list,'JASMY')).split(',')).size===4,'moved, never duplicated');
+check(tickers(list)==='IMX,JASMY,LINK,LTC','pin does not mutate the underlying order');
+check(tickers(scoutPinUpdatingFirst(list,'LINK'))==='LINK,IMX,JASMY,LTC','handover: JASMY done, LINK takes top, JASMY back in normal place');
+check(tickers(scoutPinUpdatingFirst([row('IMX'),row('LTC')],'JASMY'))==='IMX,LTC','filtered-out updating coin is not forced into results');
+check(tickers(scoutPinUpdatingFirst(list,'IMX'))==='IMX,JASMY,LINK,LTC','already at top: unchanged');
+check(tickers(scoutPinUpdatingFirst(list,''))==='IMX,JASMY,LINK,LTC','no updating coin: normal order');
+check(scoutPinUpdatingFirst([],'JASMY').length===0,'empty list stays empty');
+let jobRunning=true,activeT='JASMY',nextT='LINK';
+let scoutJobRunning=()=>jobRunning,scoutActiveTicker=()=>activeT,scoutNextTicker=()=>nextT;
+const topSrc=app.match(/  function scoutTopTicker\(\)\{[\s\S]*?\n  \}/)[0];
+const scoutTopTicker=eval('('+topSrc.trim()+')');
+triageJob={items:{IMX:'done',JASMY:'active',LINK:'queued',LTC:'queued'}};scoutPeekInflight={JASMY:true};
+check(scoutTopTicker()==='JASMY','active coin is the top coin');
+check(scoutCoinProgressHtml(row('JASMY')).includes('JASMY updating'),'top coin row sweeps');
+const jas=scoutStatusSummary({...base,total:20,settled:6,activeTicker:'JASMY',nextTicker:'LINK'});
+check(jas.text==='Evidence: JASMY · 6/20'&&jas.jumpTicker==='JASMY','screenshot: Evidence JASMY 6/20, tap-jump kept');
+activeT='';triageJob.items.JASMY='done';scoutPeekInflight={};
+check(scoutTopTicker()==='LINK','gap between coins: Next coin takes the top');
+check(scoutCoinProgressHtml(row('LINK')).includes('is-queued'),'gap top coin carries faint queued hairline');
+activeT='LINK';triageJob.items.LINK='active';scoutPeekInflight={LINK:true};
+check(scoutTopTicker()==='LINK','next coin active: stays at top, now sweeping');
+/* provider pause / stopping: named coin still tops the list */
+activeT='';nextT='LTC';triageJob.items.LINK='done';scoutPeekInflight={};
+check(scoutTopTicker()==='LTC','provider pause: next queued coin at top');
+activeT='LTC';triageJob.items.LTC='active';scoutPeekInflight={LTC:true};
+check(scoutTopTicker()==='LTC','stopping: active coin stays at top');
+jobRunning=false;
+check(scoutTopTicker()==='','job finished: nothing pinned, normal order returns');
+jobRunning=true;activeT='IMX';triageJob.items.IMX='done';scoutPeekInflight={};
+check(scoutTopTicker()==='','finished coin is never pinned');
+/* wiring: pin after filter/sort, frozen-order capture unpinned, scroll kept */
+check(app.includes('return noPin?matched:scoutPinUpdatingFirst(matched,scoutTopTicker());'),'pin applied to filtered/sorted rows only');
+check(app.includes('triageMatches(triageCache,true)'),'frozen/displayed order captured without the pin');
+check(app.includes('el.scrollTop=oldScroll;'),'scroll position preserved: list does not yank');
+check(!app.includes('scout-refreshing-section'),'still no separate section or duplicate row');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
