@@ -12843,8 +12843,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
-        manualSec("24 Dec 2026 — Progress inside the coin (v8.7)",
+        manualSec("24 Dec 2026 — Updating coin at the top (v8.8)",
           "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p>While a refresh runs, the coin being updated now <b>moves to the top of the list</b> as its own row, progress bar sweeping, so you can watch it without tapping or scrolling. When it finishes it drops back to its normal place and the <b>next coin takes the top</b>. Nothing is duplicated, and search and filters still decide which coins are shown.</p>", true) +
+        manualSec("24 Dec 2026 — Progress inside the coin (v8.7)",
+          "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
           "<p>The separate <b>Refreshing now</b> box is gone. Progress lives <b>inside each coin's own row</b>: the coin updating sweeps with <b>Updating · evidence…</b>, queued coins carry the faint hairline, finished coins flash. Tap the top line (<b>Next: ATOM</b> / <b>Evidence: ATOM</b>) and Scout <b>jumps straight to that coin's row</b> and highlights it; the chevron beside it still opens the refresh controls.</p>", true) +
         manualSec("23 Dec 2026 — Style fix (v8.6.1)",
           "<p class=\"update-when\">Previous pass. Fix only — no gate, sizing or journal rule changed.</p>" +
@@ -15197,7 +15200,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(automatic&&(triageJob.stopped||state.settings.smartRefreshAutoResume===false))return;
     triageJob.completedAt=null;smartSavedAvailable=false;triageJob.stopped=false;
     Object.keys(triageJob.items).forEach(function(t){if((triageJob.items[t]==='interrupted'||(!automatic&&triageJob.items[t]==='cancelled'))&&state.settings.coinLibrary.indexOf(t)>=0){triageJob.items[t]='queued';if(scoutPeekQueue.indexOf(t)<0)scoutPeekQueue.push(t);}});
-    if(!triageFrozenOrder&&triageCache&&triageCache.length)triageFrozenOrder=triageMatches(triageCache).map(function(r){return r.pair.ticker;});
+    if(!triageFrozenOrder&&triageCache&&triageCache.length)triageFrozenOrder=triageMatches(triageCache,true).map(function(r){return r.pair.ticker;});
     smartReturnMessage=automatic?'Reconciled · verified retained · auto-resumed':'Resumed by you';
     if(triagePaused)armScoutQueueResume();drainScoutPeekQueue();
   }
@@ -15291,6 +15294,35 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     for(var i=0;i<scoutPeekQueue.length;i++){var q=scoutPeekQueue[i],st=triageJob.items[q];if(st==='queued'||st==='retrying')return q;}
     for(var t in triageJob.items)if(triageJob.items[t]==='queued'||triageJob.items[t]==='retrying')return t;
     return '';
+  }
+  /* COIN-PROGRESS-5 (v8.8) · the coin being refreshed temporarily sits at
+     the very top of the actual Scout list as its real row, so its progress
+     bar is visible without tapping or scrolling. Active/inflight first;
+     in the gap between coins (and while waiting for the provider) the
+     Next coin takes the top with its faint queued hairline. It is moved,
+     never duplicated, and only within the rows the current search/filter
+     already shows — a filtered-out coin is never forced into results.
+     The rest keep their frozen/normal order; when the top coin finishes
+     it drops back to its normal place (flash kept) and the next coin
+     takes the top. Scroll position is preserved by triageUpdate, so the
+     list never yanks itself around under the reader. */
+  function scoutTopTicker(){
+    if(!scoutJobRunning())return '';
+    var t=scoutActiveTicker()||scoutNextTicker();
+    if(!t)return '';
+    var st=triageJob&&triageJob.items[t];
+    if(st==='active'||st==='queued'||st==='retrying'||scoutPeekInflight[t])return t;
+    return '';
+  }
+  function scoutPinUpdatingFirst(rows,topTicker){
+    var list=(rows||[]).slice(),t=String(topTicker||'').toUpperCase();
+    if(!t)return list;
+    var i=-1;
+    for(var k=0;k<list.length;k++){if(list[k]&&list[k].pair&&list[k].pair.ticker===t){i=k;break;}}
+    if(i<=0)return list;
+    list.splice(i,1);
+    var pinned=rows[i];
+    return [pinned].concat(list);
   }
   function scoutStatusSummary(s){
     var total=Math.max(0,Number(s.total)||0),settled=Math.max(0,Number(s.settled)||0);
@@ -15581,7 +15613,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(['one','retry','force'].indexOf(mode)<0)list=list.filter(smartCoinNeedsRefresh);
     /* VISIBLE-REFRESH-1: priority coins first, the rest in displayed order,
        so completions land top-to-bottom as far as priority allows */
-    var displayedOrder=(triageCache&&triageCache.length?triageMatches(triageCache):libraryPairs()).map(function(x){return x.pair?x.pair.ticker:x.ticker;});
+    var displayedOrder=(triageCache&&triageCache.length?triageMatches(triageCache,true):libraryPairs()).map(function(x){return x.pair?x.pair.ticker:x.ticker;});
     var displayedAt={};displayedOrder.forEach(function(t,i){displayedAt[t]=i;});
     list.sort(function(a,b){
       var pa=state.settings.smartRefreshPriority!==false?smartCoinPriority(a):3;
@@ -17160,9 +17192,9 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     (findHits||[]).forEach(add);
     return out;
   }
-  function unifiedScoutMatches(rows){
+  function unifiedScoutMatches(rows,noPin){
     var q=String(triageQuery||'').trim().toLowerCase();
-    return rows.filter(function(r){
+    var matched=rows.filter(function(r){
       var t=r.pair.ticker,scope=unifiedScoutScope==='shortlist'?state.settings.watchlist.indexOf(t)>=0:true;
       var filter=triageFilter==='all'||triageFilter==='review'&&r.review||triageFilter==='quality'&&!r.context.ready||triageFilter==='ready'&&r.context.ready&&!r.mismatch||triageFilter==='draft'&&r.mismatch||triageFilter==='starred'&&state.settings.watchlist.indexOf(t)>=0||triageFilter==='locked'&&!!scoutLockFor(t)||triageFilter==='gates'&&(function(){var g=r.ready||(r.ready=scoutReadiness(r,null));return g&&g.state==='ready';})();
       var kind=triageKind==='any'||r.kind===triageKind;
@@ -17180,8 +17212,12 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       var rank=function(r){return r.review?r.kind==='turn'?0:1:r.context.ready?2:3;};
       return rank(a)-rank(b)||a.pair.ticker.localeCompare(b.pair.ticker);
     });
+    /* COIN-PROGRESS-5 (v8.8): updating coin to the top of the real list.
+       noPin is for capturing the frozen/displayed order itself, so the
+       pin never leaks into the order coins return to. */
+    return noPin?matched:scoutPinUpdatingFirst(matched,scoutTopTicker());
   }
-  function triageMatches(rows){return unifiedScoutMatches(rows||[]);}
+  function triageMatches(rows,noPin){return unifiedScoutMatches(rows||[],noPin);}
   var SCOUT_TREND_MEANINGS={
     TURN:{meaning:'A higher-low or reclaim condition was observed above the EMA. This suggests a possible upward turn, but it is not confirmed.',evidence:'Higher-low or completed reclaim',next:'Inspect the hourly evidence and wait for confirmation.'},
     UP:{meaning:'Stronger upward structure is present: higher-low structure, EMA reclaim and an upward hourly direction.',evidence:'Higher-low + EMA reclaim + hourly direction up',next:'Treat this as an observation, not entry approval; inspect the evidence.'},
