@@ -9,6 +9,7 @@ const src=app.match(/  function scoutCoinProgressHtml\(r\)\{[\s\S]*?\n  \}/)[0];
 let triageJob={items:{ADA:'active',BTC:'queued',SOL:'done'}};
 let scoutPeekInflight={};
 let lastDoneStub='';const scoutLastDoneTicker=()=>lastDoneStub;
+let jobRunning=true;let scoutJobRunning=()=>jobRunning;
 const esc=s=>String(s);
 const scoutCoinProgressHtml=eval('('+src.trim()+')');
 const row=t=>({pair:{ticker:t}});
@@ -19,7 +20,7 @@ check(!/aria-valuenow|%/.test(active),'no fake percentage');
 const queued=scoutCoinProgressHtml(row('BTC'));
 check(queued==='','v8.9: queued coin has no grey bar (text only)');
 check(!/aria-valuenow|%/.test(queued),'queued bar has no fake percentage');
-check(scoutCoinProgressHtml(row('SOL'))==='','finished coin has no bar (flash instead)');
+check(scoutCoinProgressHtml(row('SOL')).includes('is-done'),'v8.10: finished coin keeps green bar while run continues');
 scoutPeekInflight={BTC:true};
 check(scoutCoinProgressHtml(row('BTC')).includes('BTC updating'),'inflight peek also shows bar');
 triageJob=null;scoutPeekInflight={};
@@ -38,8 +39,8 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.9 · 24 Dec 2026'"),'version v8.6');
-check(app.includes('Just updated sits second (v8.9)')&&app.indexOf('Just updated sits second (v8.9)')<app.indexOf('Updating coin at the top (v8.8)'),"What's new v8.9 newest");
+check(runtime.includes("window.CJ_VERSION = 'v8.10 · 24 Dec 2026'"),'version v8.6');
+check(app.includes('Every updated coin stays green (v8.10)')&&app.indexOf('Every updated coin stays green (v8.10)')<app.indexOf('Just updated sits second (v8.9)'),"What's new v8.10 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
@@ -70,7 +71,7 @@ check(scoutCoinProgressHtml(row('AAVE'))===''&&scoutCoinProgressHtml(row('ALGO')
 triageJob.items.ATOM='active';scoutPeekInflight={ATOM:true};
 check(scoutCoinProgressHtml(row('ATOM')).includes('ATOM updating')&&!scoutCoinProgressHtml(row('ATOM')).includes('is-queued'),'active ATOM sweeps in its row');
 triageJob.items.ATOM='done';scoutPeekInflight={};
-check(scoutCoinProgressHtml(row('ATOM'))===''&&app.includes('scoutMarkFlash(ticker)'),'finished ATOM: bar gone, flash kept');
+check(scoutCoinProgressHtml(row('ATOM')).includes('is-done')&&app.includes('scoutMarkFlash(ticker)'),'v8.10: finished ATOM keeps green bar, flash kept');
 const base={running:true,total:22,settled:0,done:0,failed:0,cancelled:0,interrupted:0,paused:false,stopped:false,batchState:'',batchCount:0,bgAgeMs:null,bgAgeText:'',bgStatus:'ready',bgCount:42,libraryCount:43,staleMs:900000,activeTicker:'',nextTicker:'ATOM'};
 const nxt=scoutStatusSummary(base);
 check(nxt.text==='Next: ATOM · 0/22'&&nxt.jumpTicker==='ATOM','screenshot: gap Next ATOM carries jump target');
@@ -128,8 +129,8 @@ check(tickers(scoutPinUpdatingFirst([row('IMX'),row('LTC')],'JASMY'))==='IMX,LTC
 check(tickers(scoutPinUpdatingFirst(list,'IMX'))==='IMX,JASMY,LINK,LTC','already at top: unchanged');
 check(tickers(scoutPinUpdatingFirst(list,''))==='IMX,JASMY,LINK,LTC','no updating coin: normal order');
 check(scoutPinUpdatingFirst([],'JASMY').length===0,'empty list stays empty');
-let jobRunning=true,activeT='JASMY',nextT='LINK';
-let scoutJobRunning=()=>jobRunning,scoutActiveTicker=()=>activeT,scoutNextTicker=()=>nextT;
+jobRunning=true;let activeT='JASMY',nextT='LINK';
+let scoutActiveTicker=()=>activeT,scoutNextTicker=()=>nextT;
 const topSrc=app.match(/  function scoutTopTicker\(\)\{[\s\S]*?\n  \}/)[0];
 const scoutTopTicker=eval('('+topSrc.trim()+')');
 triageJob={items:{IMX:'done',JASMY:'active',LINK:'queued',LTC:'queued'}};scoutPeekInflight={JASMY:true};
@@ -181,7 +182,21 @@ check(scoutCoinProgressHtml(row('IMX')).includes('is-done')&&scoutCoinProgressHt
 check(scoutCoinProgressHtml(row('WIF'))==='','queued WIF: no grey bar');
 check(scoutCoinProgressHtml(row('VET')).includes('VET updating'),'updating VET sweeps at top');
 lastDoneStub='';
-check(scoutCoinProgressHtml(row('IMX'))==='','older done coin: bar gone once replaced');
+check(scoutCoinProgressHtml(row('IMX')).includes('is-done')&&scoutCoinProgressHtml(row('IMX')).includes('aria-label="IMX updated"'),'v8.10: older done coin keeps green bar in its normal place');
+/* v8.10 every updated coin keeps green. Screenshot state 2026-12-24
+   21:51: SHIB updating top, SEI just updated second, AAVE already done
+   below, ADA queued. AAVE must keep its green bar; when the run ends
+   all green bars clear. */
+jobRunning=true;lastDoneStub='SEI';
+triageJob={items:{SHIB:'active',SEI:'done',AAVE:'done',ADA:'queued'},lastDoneTicker:'SEI'};scoutPeekInflight={SHIB:true};
+check(scoutCoinProgressHtml(row('SHIB')).includes('SHIB updating'),'screenshot: SHIB sweeps at top');
+check(scoutCoinProgressHtml(row('SEI')).includes('aria-label="SEI just updated"'),'screenshot: SEI just updated second, green');
+check(scoutCoinProgressHtml(row('AAVE')).includes('is-done')&&scoutCoinProgressHtml(row('AAVE')).includes('aria-label="AAVE updated"'),'screenshot: AAVE already done keeps full green bar');
+check(scoutCoinProgressHtml(row('ADA'))==='','screenshot: ADA queued text only, no bar');
+check(app.includes("text='✓ Updated'"),'older done label while run continues');
+jobRunning=false;
+check(scoutCoinProgressHtml(row('SEI'))===''&&scoutCoinProgressHtml(row('AAVE'))==='','run ends: all green bars clear');
+jobRunning=true;
 check(app.includes("text='✓ Just updated'"),'just updated label');
 check(app.includes("'○ Queued'")&&app.includes('○ Price fresh · evidence queued'),'queued text marker kept');
 check(!app.includes('is-queued')&&!styles.includes('is-queued'),'grey queued bar gone from app and CSS');
