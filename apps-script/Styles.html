@@ -12487,8 +12487,9 @@ body.command-strip-mode #main .triage-unified-row.scout-row-flash{animation:scou
 body.command-strip-mode #main .scout-coin-progress{height:3px!important;border-radius:99px!important;overflow:hidden!important;background:var(--line)!important;margin:8px 2px 2px!important}
 body.command-strip-mode #main .scout-coin-progress i{display:block!important;height:100%!important;width:32%!important;border-radius:99px!important;background:var(--accent)!important;animation:scout-coin-sweep 1.2s ease-in-out infinite!important}
 @media (prefers-reduced-motion:reduce){body.command-strip-mode #main .scout-coin-progress i{animation:none!important;width:100%!important;opacity:.55!important}}
-/* COIN-PROGRESS-2 (v8.5) · queued/retrying coins: faint static hairline. */
-body.command-strip-mode #main .scout-coin-progress.is-queued i{animation:none!important;width:100%!important;background:var(--muted)!important;opacity:.35!important}
+/* COIN-PROGRESS-6 (v8.9) · just-updated coin second: full green bar.
+   Queued coins carry no bar at all. Token colours only. */
+body.command-strip-mode #main .scout-coin-progress.is-done i{animation:none!important;width:100%!important;background:var(--green)!important}
 /* COIN-PROGRESS-4 (v8.7) · progress inside the coin row, no separate
    section. Top line jumps to the named coin; chevron keeps the controls.
    Token colours only, so all eight looks inherit. */

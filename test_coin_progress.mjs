@@ -8,6 +8,7 @@ const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 const src=app.match(/  function scoutCoinProgressHtml\(r\)\{[\s\S]*?\n  \}/)[0];
 let triageJob={items:{ADA:'active',BTC:'queued',SOL:'done'}};
 let scoutPeekInflight={};
+let lastDoneStub='';const scoutLastDoneTicker=()=>lastDoneStub;
 const esc=s=>String(s);
 const scoutCoinProgressHtml=eval('('+src.trim()+')');
 const row=t=>({pair:{ticker:t}});
@@ -16,7 +17,7 @@ check(active.includes('scout-coin-progress'),'active coin gets hairline bar');
 check(active.includes('role="progressbar"')&&active.includes('aria-label="ADA updating"')&&active.includes('aria-busy="true"'),'aria progressbar labelled, busy');
 check(!/aria-valuenow|%/.test(active),'no fake percentage');
 const queued=scoutCoinProgressHtml(row('BTC'));
-check(queued.includes('is-queued')&&queued.includes('aria-label="BTC queued"'),'queued coin gets faint hairline');
+check(queued==='','v8.9: queued coin has no grey bar (text only)');
 check(!/aria-valuenow|%/.test(queued),'queued bar has no fake percentage');
 check(scoutCoinProgressHtml(row('SOL'))==='','finished coin has no bar (flash instead)');
 scoutPeekInflight={BTC:true};
@@ -37,15 +38,15 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.8 · 24 Dec 2026'"),'version v8.6');
-check(app.includes('Updating coin at the top (v8.8)')&&app.indexOf('Updating coin at the top (v8.8)')<app.indexOf('Progress inside the coin (v8.7)'),"What's new v8.8 newest");
+check(runtime.includes("window.CJ_VERSION = 'v8.9 · 24 Dec 2026'"),'version v8.6');
+check(app.includes('Just updated sits second (v8.9)')&&app.indexOf('Just updated sits second (v8.9)')<app.indexOf('Updating coin at the top (v8.8)'),"What's new v8.9 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
 triageJob={items:{ADA:'queued',SOL:'queued',INJ:'retrying'}};scoutPeekInflight={};
 check(scoutCoinProgressHtml(row('AAVE'))==='','screenshot: coin not in job has no bar');
-check(scoutCoinProgressHtml(row('ADA')).includes('is-queued'),'screenshot: queued job coin marked faint');
-check(scoutCoinProgressHtml(row('INJ')).includes('is-queued'),'screenshot: retrying job coin marked faint');
+check(scoutCoinProgressHtml(row('ADA'))==='','v8.9 screenshot: queued job coin no grey bar');
+check(scoutCoinProgressHtml(row('INJ'))==='','v8.9 screenshot: retrying coin no grey bar');
 const sumSrc=app.match(/  function scoutStatusSummary\([\s\S]*?\n  \}/)[0];
 const scoutStatusSummary=eval('('+sumSrc.trim()+')');
 const gap=scoutStatusSummary({running:true,total:3,settled:0,done:0,failed:0,cancelled:0,interrupted:0,paused:false,stopped:false,batchState:'',batchCount:0,bgAgeMs:null,bgAgeText:'',bgStatus:'ready',bgCount:42,libraryCount:43,staleMs:900000,activeTicker:'',nextTicker:'ADA'});
@@ -54,7 +55,7 @@ const act=scoutStatusSummary({running:true,total:3,settled:1,done:1,failed:0,can
 check(act.text==='Evidence: SOL · 1/3','active coin named even with fresh background');
 check(!app.includes('srp-hair'),'no top hairline anywhere');
 check(app.includes('nextTicker:scoutNextTicker()'),'status inputs carry next ticker');
-check(layer.includes('is-queued')&&layer.includes('var(--muted)'),'queued faint token style');
+check(!layer.includes('is-queued'),'v8.9: queued bar CSS removed');
 /* v8.7 in-coin progress + tap to jump. Screenshot state 2026-12-24:
    Next: ATOM · 0/22, ATOM/AVAX/BNB/BONK/DOGE queued, AAVE/ALGO not
    refreshing. No separate section; bars live in the real rows; the top
@@ -64,7 +65,7 @@ check(!app.includes('scout-refreshing-section')&&!styles.includes('scout-refresh
 check(app.includes('var html=triageResultsHtml(rows,findRows);'),'list renders rows only, nothing pinned above');
 const q22=['ATOM','AVAX','BNB','BONK','DOGE','ETH','SOL','ADA','XRP','LINK','DOT','MATIC','NEAR','UNI','LTC','BCH','FIL','ARB','OP','INJ','SUI','APT'];
 triageJob={items:Object.fromEntries(q22.map(t=>[t,'queued']))};scoutPeekInflight={};
-check(q22.every(t=>scoutCoinProgressHtml(row(t)).includes('is-queued')),'screenshot: all 22 queued coins marked faint in their own rows');
+check(q22.every(t=>scoutCoinProgressHtml(row(t))===''),'v8.9 screenshot: none of 22 queued coins carries a grey bar');
 check(scoutCoinProgressHtml(row('AAVE'))===''&&scoutCoinProgressHtml(row('ALGO'))==='','screenshot: AAVE/ALGO not refreshing, no bar');
 triageJob.items.ATOM='active';scoutPeekInflight={ATOM:true};
 check(scoutCoinProgressHtml(row('ATOM')).includes('ATOM updating')&&!scoutCoinProgressHtml(row('ATOM')).includes('is-queued'),'active ATOM sweeps in its row');
@@ -115,7 +116,7 @@ check(!/#[0-9a-fA-F]{3,8}\b/.test(jumpLayer.replace(/\/\*[\s\S]*?\*\//g,'')),'ju
    21:04: Evidence: JASMY · 6/20, JASMY updating mid-list between IMX
    (done) and LINK (queued). JASMY's real row must move to the very top,
    LINK takes over when JASMY finishes, no duplicate, no separate box. */
-const pinSrc=app.match(/  function scoutPinUpdatingFirst\(rows,topTicker\)\{[\s\S]*?\n  \}/)[0];
+const pinSrc=app.match(/  function scoutPinUpdatingFirst\(rows,topTicker,lastTicker\)\{[\s\S]*?\n  \}/)[0];
 const scoutPinUpdatingFirst=eval('('+pinSrc.trim()+')');
 const tickers=rs=>rs.map(r=>r.pair.ticker).join(',');
 const list=[row('IMX'),row('JASMY'),row('LINK'),row('LTC')];
@@ -138,7 +139,7 @@ const jas=scoutStatusSummary({...base,total:20,settled:6,activeTicker:'JASMY',ne
 check(jas.text==='Evidence: JASMY · 6/20'&&jas.jumpTicker==='JASMY','screenshot: Evidence JASMY 6/20, tap-jump kept');
 activeT='';triageJob.items.JASMY='done';scoutPeekInflight={};
 check(scoutTopTicker()==='LINK','gap between coins: Next coin takes the top');
-check(scoutCoinProgressHtml(row('LINK')).includes('is-queued'),'gap top coin carries faint queued hairline');
+check(scoutCoinProgressHtml(row('LINK'))==='','v8.9: gap top coin text only until it starts sweeping');
 activeT='LINK';triageJob.items.LINK='active';scoutPeekInflight={LINK:true};
 check(scoutTopTicker()==='LINK','next coin active: stays at top, now sweeping');
 /* provider pause / stopping: named coin still tops the list */
@@ -151,9 +152,47 @@ check(scoutTopTicker()==='','job finished: nothing pinned, normal order returns'
 jobRunning=true;activeT='IMX';triageJob.items.IMX='done';scoutPeekInflight={};
 check(scoutTopTicker()==='','finished coin is never pinned');
 /* wiring: pin after filter/sort, frozen-order capture unpinned, scroll kept */
-check(app.includes('return noPin?matched:scoutPinUpdatingFirst(matched,scoutTopTicker());'),'pin applied to filtered/sorted rows only');
+check(app.includes('return noPin?matched:scoutPinUpdatingFirst(matched,scoutTopTicker(),scoutLastDoneTicker());'),'pin applied to filtered/sorted rows only');
 check(app.includes('triageMatches(triageCache,true)'),'frozen/displayed order captured without the pin');
 check(app.includes('el.scrollTop=oldScroll;'),'scroll position preserved: list does not yank');
 check(!app.includes('scout-refreshing-section'),'still no separate section or duplicate row');
+/* v8.9 last updated second + no grey queued bar. Screenshot state
+   2026-12-24 21:22: Waiting for provider 13/39, VET top clipped,
+   WIF/XLM/XRP queued with grey bars. */
+const pin9=[row('WIF'),row('VET'),row('IMX'),row('XLM')];
+check(tickers(scoutPinUpdatingFirst(pin9,'VET','IMX'))==='VET,IMX,WIF,XLM','top updating, just-updated second, rest keep order');
+check(tickers(scoutPinUpdatingFirst(pin9,'XLM','VET'))==='XLM,VET,WIF,IMX','handover: next takes top, previous second');
+check(tickers(scoutPinUpdatingFirst(pin9,'VET',''))==='VET,WIF,IMX,XLM','no last done yet: top only');
+check(tickers(scoutPinUpdatingFirst(pin9,'VET','ZZZ'))==='VET,WIF,IMX,XLM','filtered-out last done not forced in');
+check(scoutPinUpdatingFirst(pin9,'VET','IMX').length===4,'moved, never duplicated');
+check(app.includes('scoutPinUpdatingFirst(matched,scoutTopTicker(),scoutLastDoneTicker())'),'pin wiring carries last done');
+check(app.includes('triageJob.lastDoneTicker=ticker'),'completion records last done coin');
+const ldSrc=app.match(/  function scoutLastDoneTicker\(\)\{[\s\S]*?\n  \}/)[0];
+const realLastDone=eval('('+ldSrc.trim().replace('scoutLastDoneTicker','realLastDone')+')');
+jobRunning=true;activeT='VET';triageJob={items:{VET:'queued',IMX:'done',WIF:'queued'},lastDoneTicker:'IMX'};scoutPeekInflight={};
+check(realLastDone()==='IMX','waiting for provider: last done still second');
+triageJob.items.IMX='queued';check(realLastDone()==='','last done no longer done: not pinned');
+triageJob.items.IMX='done';triageJob.lastDoneTicker='WIF';triageJob.items.WIF='done';activeT='WIF';
+check(realLastDone()==='','top coin never also second');
+jobRunning=false;triageJob.lastDoneTicker='IMX';check(realLastDone()==='','job finished: nothing pinned second');
+jobRunning=true;
+lastDoneStub='IMX';triageJob={items:{VET:'active',IMX:'done',WIF:'queued'}};scoutPeekInflight={VET:true};
+check(scoutCoinProgressHtml(row('IMX')).includes('is-done')&&scoutCoinProgressHtml(row('IMX')).includes('aria-label="IMX just updated"'),'just updated: green completion bar');
+check(scoutCoinProgressHtml(row('WIF'))==='','queued WIF: no grey bar');
+check(scoutCoinProgressHtml(row('VET')).includes('VET updating'),'updating VET sweeps at top');
+lastDoneStub='';
+check(scoutCoinProgressHtml(row('IMX'))==='','older done coin: bar gone once replaced');
+check(app.includes("text='✓ Just updated'"),'just updated label');
+check(app.includes("'○ Queued'")&&app.includes('○ Price fresh · evidence queued'),'queued text marker kept');
+check(!app.includes('is-queued')&&!styles.includes('is-queued'),'grey queued bar gone from app and CSS');
+check(layer.includes('is-done')&&layer.includes('var(--green)'),'green done bar token style');
+/* clipped top row snap */
+const snapSrc=app.match(/  function scoutSnapTopScroll\(scrollTop,firstRowHeight\)\{[\s\S]*?\n  \}/)[0];
+const scoutSnapTopScroll=eval('('+snapSrc.trim()+')');
+check(scoutSnapTopScroll(28,130)===0,'screenshot: VET half-clipped (scrolled 28 of 130 row) snaps to top');
+check(scoutSnapTopScroll(0,130)===0,'already at top stays');
+check(scoutSnapTopScroll(300,130)===300,'scrolled deeper than a row: reader choice kept');
+check(scoutSnapTopScroll(28,0)===28,'unknown row height: untouched');
+check(app.includes('scoutSnapTopScroll(el.scrollTop,firstRow.offsetHeight)'),'snap wired into list render');
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

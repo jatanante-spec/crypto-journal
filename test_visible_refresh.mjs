@@ -22,7 +22,7 @@ check(scoutStatusSummary({...base,paused:true}).text.startsWith('Waiting for pro
 check(app.includes('activeTicker:scoutActiveTicker()'),'status inputs carry active ticker');
 /* flash */
 check(app.includes('function scoutMarkFlash(ticker)'),'flash helper exists');
-check(app.includes("if(ok)scoutMarkFlash(ticker);"),'evidence completion flashes row');
+check(app.includes("triageJob.lastDoneTicker=ticker;scoutMarkFlash(ticker);"),'evidence completion flashes row and records last done');
 check(app.includes('out.changedTickers.push(t);'),'snapshot-changed rows flash');
 check(app.includes("classList.add('scout-row-flash')"),'flash class applied after render');
 const layer=styles.slice(styles.indexOf('VISIBLE-REFRESH-1'));
@@ -52,7 +52,7 @@ const applyBatchQuotes=eval('('+applySrc.replace('function applyBatchQuotes','fu
 const applied=applyBatchQuotes({at:'2026-12-22T23:45:00.000Z',quotes:[{ticker:'BTC',price:90,change24h:-1},{ticker:'ADA',price:2,change24h:3}]});
 check(applied===1&&state.books.BTC.market.price===100,'late batch does not jump fresher coin backwards');
 check(state.books.ADA.market.price===2&&state.books.ADA.market.quoteAt==='2026-12-22T23:45:00.000Z','batch still applies to stale coin');
-check(runtime.includes("window.CJ_VERSION = 'v8.8 · 24 Dec 2026'"),'version v8.5');
+check(runtime.includes("window.CJ_VERSION = 'v8.9 · 24 Dec 2026'"),'version v8.5');
 check(app.includes('Visible refresh (v8.2)')&&app.indexOf('Visible refresh (v8.2)')<app.indexOf('Slim header (v8.1)'),"What's new v8.2 newest");
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
