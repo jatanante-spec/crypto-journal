@@ -11,14 +11,15 @@ for (const [name,src] of [['JavaScript.html',app],['Styles.html',styles]]) {
 }
 check(build.includes("'/cdn-cgi/challenge-platform/'")&&build.includes("'__CF$cv$params'"),'build guard names both copied artefacts');
 check(build.includes('Copied browser-check artefact remains in the static output'),'build fails if a copied artefact returns');
-check(runtime.includes("window.CJ_VERSION = 'v8.6.1 · 23 Dec 2026'"),'version v8.3');
+check(runtime.includes("window.CJ_VERSION = 'v8.7 · 24 Dec 2026'"),'version v8.3');
 check(app.includes('Clean build (v8.3)')&&app.indexOf('Clean build (v8.3)')<app.indexOf('Visible refresh (v8.2)'),"What's new v8.3 newest");
 /* v8.6.1: CSS appended after </style> leaked as visible text. */
 check(styles.trimStart().startsWith('<style>'),'Styles.html starts with <style>');
 check(styles.trimEnd().endsWith('</style>'),'Styles.html ends with </style> (nothing after it)');
 check((styles.match(/<style[\s>]/g)||[]).length===1&&(styles.match(/<\/style>/g)||[]).length===1,'Styles.html is one intact style element');
-check(styles.indexOf('COIN-PROGRESS-3')<styles.lastIndexOf('</style>'),'COIN-PROGRESS-3 CSS is inside the style element');
+check(styles.indexOf('COIN-PROGRESS-4')<styles.lastIndexOf('</style>'),'COIN-PROGRESS-4 CSS is inside the style element');
+check(!styles.includes('COIN-PROGRESS-3')&&!styles.includes('scout-refreshing-section'),'v8.6 section CSS removed, not leaked');
 check(build.includes('single intact <style> element'),'build guard refuses leaked CSS');
-check(app.includes('Style fix (v8.6.1)')&&app.indexOf('Style fix (v8.6.1)')<app.indexOf('Refreshing section (v8.6)'),"What's new v8.6.1 newest");
+check(app.includes('Progress inside the coin (v8.7)')&&app.indexOf('Progress inside the coin (v8.7)')<app.indexOf('Style fix (v8.6.1)'),"What's new v8.7 newest");
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
