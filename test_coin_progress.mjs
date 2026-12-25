@@ -39,8 +39,8 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.10 · 24 Dec 2026'"),'version v8.6');
-check(app.includes('Every updated coin stays green (v8.10)')&&app.indexOf('Every updated coin stays green (v8.10)')<app.indexOf('Just updated sits second (v8.9)'),"What's new v8.10 newest");
+check(runtime.includes("window.CJ_VERSION = 'v8.11 · 25 Dec 2026'"),'version v8.6');
+check(app.includes('Green stack at the top (v8.11)')&&app.indexOf('Green stack at the top (v8.11)')<app.indexOf('Every updated coin stays green (v8.10)'),"What's new v8.11 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
@@ -153,7 +153,7 @@ check(scoutTopTicker()==='','job finished: nothing pinned, normal order returns'
 jobRunning=true;activeT='IMX';triageJob.items.IMX='done';scoutPeekInflight={};
 check(scoutTopTicker()==='','finished coin is never pinned');
 /* wiring: pin after filter/sort, frozen-order capture unpinned, scroll kept */
-check(app.includes('return noPin?matched:scoutPinUpdatingFirst(matched,scoutTopTicker(),scoutLastDoneTicker());'),'pin applied to filtered/sorted rows only');
+check(app.includes('return noPin?matched:scoutPinUpdatingFirst(matched,scoutTopTicker(),scoutDoneStackTickers());'),'pin applied to filtered/sorted rows only');
 check(app.includes('triageMatches(triageCache,true)'),'frozen/displayed order captured without the pin');
 check(app.includes('el.scrollTop=oldScroll;'),'scroll position preserved: list does not yank');
 check(!app.includes('scout-refreshing-section'),'still no separate section or duplicate row');
@@ -166,15 +166,17 @@ check(tickers(scoutPinUpdatingFirst(pin9,'XLM','VET'))==='XLM,VET,WIF,IMX','hand
 check(tickers(scoutPinUpdatingFirst(pin9,'VET',''))==='VET,WIF,IMX,XLM','no last done yet: top only');
 check(tickers(scoutPinUpdatingFirst(pin9,'VET','ZZZ'))==='VET,WIF,IMX,XLM','filtered-out last done not forced in');
 check(scoutPinUpdatingFirst(pin9,'VET','IMX').length===4,'moved, never duplicated');
-check(app.includes('scoutPinUpdatingFirst(matched,scoutTopTicker(),scoutLastDoneTicker())'),'pin wiring carries last done');
+check(app.includes('scoutPinUpdatingFirst(matched,scoutTopTicker(),scoutDoneStackTickers())'),'pin wiring carries green stack');
 check(app.includes('triageJob.lastDoneTicker=ticker'),'completion records last done coin');
+const stackSrc=app.match(/  function scoutDoneStackTickers\(\)\{[\s\S]*?\n  \}/)[0];
+const scoutDoneStackTickers=eval('('+stackSrc.trim()+')');
 const ldSrc=app.match(/  function scoutLastDoneTicker\(\)\{[\s\S]*?\n  \}/)[0];
 const realLastDone=eval('('+ldSrc.trim().replace('scoutLastDoneTicker','realLastDone')+')');
 jobRunning=true;activeT='VET';triageJob={items:{VET:'queued',IMX:'done',WIF:'queued'},lastDoneTicker:'IMX'};scoutPeekInflight={};
 check(realLastDone()==='IMX','waiting for provider: last done still second');
 triageJob.items.IMX='queued';check(realLastDone()==='','last done no longer done: not pinned');
 triageJob.items.IMX='done';triageJob.lastDoneTicker='WIF';triageJob.items.WIF='done';activeT='WIF';
-check(realLastDone()==='','top coin never also second');
+check(realLastDone()==='IMX','active coin excluded from stack, earlier done takes second');
 jobRunning=false;triageJob.lastDoneTicker='IMX';check(realLastDone()==='','job finished: nothing pinned second');
 jobRunning=true;
 lastDoneStub='IMX';triageJob={items:{VET:'active',IMX:'done',WIF:'queued'}};scoutPeekInflight={VET:true};
@@ -201,6 +203,37 @@ check(app.includes("text='✓ Just updated'"),'just updated label');
 check(app.includes("'○ Queued'")&&app.includes('○ Price fresh · evidence queued'),'queued text marker kept');
 check(!app.includes('is-queued')&&!styles.includes('is-queued'),'grey queued bar gone from app and CSS');
 check(layer.includes('is-done')&&layer.includes('var(--green)'),'green done bar token style');
+/* v8.11 green stack at top. Screenshot state 2026-12-25 05:42:
+   Evidence DOGE 7/26, ADA/ALGO/ARB done green but scattered below SOL
+   not refreshing; BONK updating top, BNB just updated second. Finished
+   coins must stack newest-first under updating, rest below. */
+jobRunning=true;activeT='DOGE';nextT='ETH';
+triageJob={items:{DOGE:'active',ARB:'done',ALGO:'done',ADA:'done',SOL:'queued',ETH:'queued'},lastDoneTicker:'ARB',doneOrder:['ADA','ALGO','ARB']};scoutPeekInflight={DOGE:true};
+check(scoutDoneStackTickers().join(',')==='ARB,ALGO,ADA','screenshot: done stack newest-first');
+check(realLastDone()==='ARB','just updated is head of stack (second overall)');
+const stackList=[row('SOL'),row('ADA'),row('ALGO'),row('ARB'),row('DOGE'),row('ETH')];
+check(tickers(scoutPinUpdatingFirst(stackList,'DOGE',scoutDoneStackTickers()))==='DOGE,ARB,ALGO,ADA,SOL,ETH','screenshot: updating, green stack, rest below');
+check(scoutPinUpdatingFirst(stackList,'DOGE',scoutDoneStackTickers()).length===6,'stack moved, never duplicated');
+check(tickers(stackList)==='SOL,ADA,ALGO,ARB,DOGE,ETH','stack pin does not mutate underlying order');
+check(tickers(scoutPinUpdatingFirst([row('SOL'),row('DOGE'),row('ETH')],'DOGE',scoutDoneStackTickers()))==='DOGE,SOL,ETH','filtered-out done coins not forced into results');
+activeT='BONK';triageJob={items:{BONK:'active',BNB:'done',APT:'queued',BTC:'queued'},lastDoneTicker:'BNB',doneOrder:['BNB']};scoutPeekInflight={BONK:true};
+check(tickers(scoutPinUpdatingFirst([row('APT'),row('BTC'),row('BNB'),row('BONK')],'BONK',scoutDoneStackTickers()))==='BONK,BNB,APT,BTC','screenshot 2: BONK top, BNB second, rest below');
+/* handover: DOGE finishes, ETH takes top, DOGE heads the stack */
+activeT='ETH';triageJob={items:{ETH:'active',DOGE:'done',ARB:'done',ADA:'done',SOL:'queued'},lastDoneTicker:'DOGE',doneOrder:['ADA','ARB','DOGE']};scoutPeekInflight={ETH:true};
+check(tickers(scoutPinUpdatingFirst(stackList,'ETH',scoutDoneStackTickers()))==='ETH,DOGE,ARB,ADA,SOL,ALGO','handover: new top, finisher heads green stack');
+/* provider pause: next coin top, stack intact underneath */
+activeT='';nextT='SOL';triageJob.items.ETH='queued';scoutPeekInflight={};
+check(scoutTopTicker()==='SOL'&&scoutDoneStackTickers().join(',')==='DOGE,ARB,ADA','provider pause: next top, green stack kept');
+/* restored pre-v8.11 job: stack rebuilt from verifiedAt, last done first */
+activeT='DOGE';triageJob={items:{DOGE:'active',ADA:'done',ALGO:'done',ARB:'done'},lastDoneTicker:'ARB',verifiedAt:{ADA:'2026-12-25T05:41:00Z',ALGO:'2026-12-25T05:41:30Z',ARB:'2026-12-25T05:41:20Z'}};scoutPeekInflight={DOGE:true};
+check(scoutDoneStackTickers().join(',')==='ARB,ALGO,ADA','restored job: stack rebuilt, last done heads it');
+/* failed/cancelled never join the stack; run end clears pinning */
+triageJob.doneOrder=['ADA','ALGO','ARB'];triageJob.items.ALGO='failed';
+check(scoutDoneStackTickers().join(',')==='ARB,ADA','failed coin drops out of stack');
+jobRunning=false;
+check(scoutDoneStackTickers().length===0&&realLastDone()==='','run ends: stack unpins, normal order returns');
+jobRunning=true;
+check(app.includes('triageJob.doneOrder.push(ticker)'),'completion records finish order');
 /* clipped top row snap */
 const snapSrc=app.match(/  function scoutSnapTopScroll\(scrollTop,firstRowHeight\)\{[\s\S]*?\n  \}/)[0];
 const scoutSnapTopScroll=eval('('+snapSrc.trim()+')');
