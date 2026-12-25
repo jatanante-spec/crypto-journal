@@ -1322,7 +1322,7 @@
     return {
       settings: {
         capitalGbp: 10, riskPct: 1, coinId: "solana", coinTicker: "SOL", vsCurrency: "gbp",
-        makerFeePct: 0, takerFeePct: 0.09, minRr: 1.5,
+        makerFeePct: 0, takerFeePct: 0.09, buyFeePct: 0, sellFeePct: 0.09, minRr: 1.5,
         stopAfterLosses: 2, dailyLossCapPct: 2, profitTargetPct: 3,
         trainingMode: false, previewFlat: false, softHoldHours: 5, journalLaneCues: false,
         scoutMood: "ink",
@@ -2334,7 +2334,7 @@
 
   function costBreakEvenLine(out, settings) {
     var be = out.beWinPct;
-    var fee = Math.max(Number(settings && settings.takerFeePct) || 0, Number(settings && settings.makerFeePct) || 0);
+    var _legs = feeLegs(settings); var fee = _legs.buy + _legs.sell;
     var slip = Math.max(0, Number(settings && settings.slipAllowPct) || 0);
     var withCost = costBreakEvenPct(out.stopDistancePct, out.rewardRisk, fee, slip);
     if (be == null || withCost == null) return " \u00b7 need " + pct(be, 0) + " wins to break even";
@@ -2376,8 +2376,20 @@
     return { far: t > high * 1.005, high: high };
   }
 
+  /* MONEY-SAFETY-1 (v9.1): one fee truth. Per-leg fees are the real model
+     (Revolut X: 0% buy / 0.09% sell). 0/0 is a real setting, not "unset".
+     Negative fees are clamped to 0 — a fee can never add profit. */
+  function feeLegs(settings) {
+    var b = settings ? settings.buyFeePct : null, sl = settings ? settings.sellFeePct : null;
+    var hasB = b != null && b !== "" && isFinite(Number(b));
+    var hasS = sl != null && sl !== "" && isFinite(Number(sl));
+    if (!hasB && !hasS) return { buy: 0, sell: 0.09 };
+    return { buy: hasB ? Math.max(0, Number(b)) : 0, sell: hasS ? Math.max(0, Number(sl)) : 0.09 };
+  }
+
   function computeSizer(settings, sizer, dailyRangePct, atr14, atrHourly) {
-    var cap = settings.capitalGbp, riskPct = settings.riskPct;
+    var cap = Math.max(0, Number(settings.capitalGbp) || 0);
+    var riskPct = Math.min(100, Math.max(0, Number(settings.riskPct) || 0));
     var entry = sizer.entry, stop = sizer.stop, target = sizer.target;
     var risk = (cap * riskPct) / 100;
     var invalidReason = tradeSetupError("Buy", entry, stop, target);
@@ -2390,10 +2402,23 @@
     var allowPct = Math.max(0, Number(settings.slipAllowPct) || 0);
     var sizingGap = stopGap + entry * (allowPct / 100);
     var sizingStopPct = entry > 0 ? (sizingGap / entry) * 100 : 0;
-    var positionGbp = sizingGap <= 0 ? 0 : (risk / sizingGap) * entry;
-    var positionUnits = sizingGap <= 0 ? 0 : risk / sizingGap;
-    var potentialProfit = sizingGap <= 0 ? 0 : (risk / sizingGap) * (target - entry);
+    /* Fees are part of the risk: size so stop loss + both fee legs = risk
+       budget. Position is capped at 100% of capital (spot, no leverage);
+       when the cap binds, amountAtRisk shows the smaller actual risk. */
+    var legs = feeLegs(settings);
+    var feePerUnit = entry * (legs.buy / 100) + Math.max(0, stop) * (legs.sell / 100);
+    var riskPerUnit = sizingGap + feePerUnit;
+    var uncappedUnits = riskPerUnit <= 0 ? 0 : risk / riskPerUnit;
+    var uncappedPositionGbp = uncappedUnits * entry;
+    var capped = cap > 0 && uncappedPositionGbp > cap;
+    var positionUnits = capped && entry > 0 ? cap / entry : uncappedUnits;
+    var positionGbp = positionUnits * entry;
+    var feeGbp = positionUnits * feePerUnit;
+    var amountAtRisk = invalid ? 0 : positionUnits * sizingGap + feeGbp;
+    var targetFeeGbp = positionUnits * (entry * (legs.buy / 100) + Math.max(0, target) * (legs.sell / 100));
+    var potentialProfit = invalid ? 0 : positionUnits * (target - entry) - targetFeeGbp;
     var rewardRisk = stopGap === 0 ? null : (target - entry) / stopGap;
+    var netRewardRisk = amountAtRisk > 0 ? potentialProfit / amountAtRisk : null;
     var rangeStopPct = dailyRangePct / 2;
     atr14 = Number(atr14) || 0;
     atrHourly = Number(atrHourly) || 0;
@@ -2423,7 +2448,7 @@
     }
     var adaptedStopPrice = entry - entry * (adaptedStopPct / 100);
     var adaptedSizingPct = adaptedStopPct === 0 ? 0 : adaptedStopPct + allowPct;
-    var adaptedPositionGbp = adaptedSizingPct === 0 ? 0 : risk / (adaptedSizingPct / 100);
+    var adaptedPositionGbp = adaptedSizingPct === 0 ? 0 : Math.min(cap > 0 ? cap : Infinity, risk / (adaptedSizingPct / 100));
     var adaptedPositionUnits = adaptedSizingPct === 0 || entry === 0 ? 0 : risk / (entry * (adaptedSizingPct / 100));
     var sizePick = "agree";
     if (!invalid && stopDistancePct > 0 && adaptedStopPct > 0) {
@@ -2437,8 +2462,10 @@
       }
     }
     return {
-      amountAtRisk: risk, stopDistancePct: stopDistancePct, positionGbp: positionGbp, positionUnits: positionUnits,
-      potentialLoss: invalid ? 0 : risk, potentialProfit: potentialProfit, rewardRisk: rewardRisk, dailyRangePct: dailyRangePct,
+      amountAtRisk: amountAtRisk, plannedRisk: risk, capped: capped, uncappedPositionGbp: uncappedPositionGbp,
+      feeGbp: feeGbp, netRewardRisk: netRewardRisk,
+      stopDistancePct: stopDistancePct, positionGbp: positionGbp, positionUnits: positionUnits,
+      potentialLoss: amountAtRisk, potentialProfit: potentialProfit, rewardRisk: rewardRisk, dailyRangePct: dailyRangePct,
       adaptedStopPct: adaptedStopPct, adaptedStopPrice: adaptedStopPrice, adaptedPositionGbp: adaptedPositionGbp,
       adaptedPositionUnits: adaptedPositionUnits, invalid: invalid, invalidReason: invalidReason,
       sizePick: sizePick, sizeAdvice: sizeAdvice, atr14: atr14, atrHourly: atrHourly, usedAtr: usedAtr, atrBasis: atrBasis,
@@ -2459,7 +2486,21 @@
     if (!(profitPct > 0)) profitPct = 3;
     var dailyLoss = cap * (lossPct / 100);
     var dailyProfit = cap * (profitPct / 100);
-    var rows = trades.filter(function (t) { return t.id !== "example-1" && t.date === day; });
+    /* Day accounting follows the close, not the entry: an overnight swing
+       closed today counts against today's cap/streak/BANK. Older rows with
+       no closedAt fall back to entry date. Open rows opened today still
+       count as open. */
+    function closeDay(t) {
+      if (t.closedAt) { var d = new Date(t.closedAt); if (isFinite(d)) return d.toISOString().slice(0, 10); }
+      return t.date;
+    }
+    var rows = trades.filter(function (t) {
+      if (t.id === "example-1") return false;
+      return t.exit != null ? closeDay(t) === day : t.date === day;
+    }).sort(function (a, b) {
+      var am = a.closedAt ? Date.parse(a.closedAt) : 0, bm = b.closedAt ? Date.parse(b.closedAt) : 0;
+      return bm - am;
+    });
     var closed = rows.map(function (t) { return computeTrade(t, settings); }).filter(function (c) { return c.plGbp != null; });
     var nets = closed.map(function (c) { return c.netPlGbp; });
     var losses = nets.filter(function (n) { return n < 0; }).length;
@@ -9199,25 +9240,27 @@
   }
 
   function computeTrade(trade, settings) {
-    var feePct = trade.feeKind === "Maker" ? settings.makerFeePct : settings.takerFeePct;
-    // RISK FIX C: an exchange bills each side on that side's money. When both legs are set, use them; the
-    // Maker/Taker switch stays the fallback so every row saved before this change reads exactly as before.
-    var buyLegPct = Number(settings.buyFeePct), sellLegPct = Number(settings.sellFeePct);
-    var perLeg = isFinite(buyLegPct) && isFinite(sellLegPct) && (buyLegPct > 0 || sellLegPct > 0);
+    /* MONEY-SAFETY-1: Sell rows invert P/L; fees use per-leg model (0/0 is
+       real, negatives clamp to 0); net R is after fees. */
+    var dir = String(trade.side || "Buy").toLowerCase() === "sell" ? -1 : 1;
+    var legs = feeLegs(settings);
+    var entryLegPct = dir < 0 ? legs.sell : legs.buy;
+    var exitLegPct = dir < 0 ? legs.buy : legs.sell;
     function pennyLeg(x) { return Math.round((Number(x) || 0) * 100) / 100; }
-    var feeGbp = perLeg
-      ? (!trade.exit
-          ? pennyLeg(trade.sizeGbp * ((buyLegPct + sellLegPct) / 100))
-          : pennyLeg(trade.sizeGbp * (buyLegPct / 100)) + pennyLeg(Math.abs(trade.exit * (trade.units || 0)) * (sellLegPct / 100)))
-      : trade.sizeGbp * (feePct / 100) * 2;
-    if (!trade.units || trade.exit == null) return { plGbp: null, plPct: null, rMultiple: null, feeGbp: feeGbp, netPlGbp: null };
-    var plGbp = (trade.exit - trade.entry) * trade.units;
-    var plPct = trade.entry === 0 ? null : ((trade.exit - trade.entry) / trade.entry) * 100;
-    var stopGap = trade.entry - trade.stop;
-    var rMultiple = stopGap === 0 ? null : (trade.exit - trade.entry) / stopGap;
+    var feeGbp = trade.exit == null
+      ? pennyLeg(trade.sizeGbp * ((entryLegPct + exitLegPct) / 100))
+      : pennyLeg(trade.sizeGbp * (entryLegPct / 100)) + pennyLeg(Math.abs(trade.exit * (trade.units || 0)) * (exitLegPct / 100));
+    if (!trade.units || trade.exit == null) return { plGbp: null, plPct: null, rMultiple: null, netRMultiple: null, feeGbp: feeGbp, netPlGbp: null };
+    var plGbp = dir * (trade.exit - trade.entry) * trade.units;
+    var plPct = trade.entry === 0 ? null : dir * ((trade.exit - trade.entry) / trade.entry) * 100;
+    var riskGap = Math.abs(trade.entry - trade.stop);
+    var rMultiple = riskGap === 0 ? null : dir * (trade.exit - trade.entry) / riskGap;
     var netPlGbp = plGbp - feeGbp;
-    return { plGbp: plGbp, plPct: plPct, rMultiple: rMultiple, feeGbp: feeGbp, netPlGbp: netPlGbp };
+    var plannedRiskGbp = riskGap * Math.abs(trade.units);
+    var netRMultiple = plannedRiskGbp > 0 ? netPlGbp / plannedRiskGbp : null;
+    return { plGbp: plGbp, plPct: plPct, rMultiple: rMultiple, netRMultiple: netRMultiple, feeGbp: feeGbp, netPlGbp: netPlGbp };
   }
+
 
   // RISK FIX D: the verdicts that were on screen when a buy was logged travel with the row, so the journal can
   // answer "which of these gates pay?" from the trader's own sample. Written once, at logging; never edited after.
@@ -9325,14 +9368,15 @@
     var pls = closed.map(function (c) { return c.plGbp; });
     var nets = closed.map(function (c) { return c.netPlGbp; });
     var pcts = closed.map(function (c) { return c.plPct; }).filter(function (n) { return n != null; });
-    var rs = closed.map(function (c) { return c.rMultiple; }).filter(function (n) { return n != null; });
+    var rs = closed.map(function (c) { return c.netRMultiple; }).filter(function (n) { return n != null; });
     var fees = closed.map(function (c) { return c.feeGbp || 0; });
     var total = trades.length;
     var wins = nets.filter(function (n) { return n > 0; }).length;
     var losses = nets.filter(function (n) { return n < 0; }).length;
     var breakEven = nets.filter(function (n) { return n === 0; }).length;
-    var grossProfit = pls.filter(function (n) { return n > 0; }).reduce(function (a, b) { return a + b; }, 0);
-    var grossLoss = pls.filter(function (n) { return n < 0; }).reduce(function (a, b) { return a + b; }, 0);
+    /* Profit factor is net of fees, like expectancy beside it. */
+    var grossProfit = nets.filter(function (n) { return n > 0; }).reduce(function (a, b) { return a + b; }, 0);
+    var grossLoss = nets.filter(function (n) { return n < 0; }).reduce(function (a, b) { return a + b; }, 0);
     var netPl = nets.reduce(function (a, b) { return a + b; }, 0);
     var feeTotal = fees.reduce(function (a, b) { return a + b; }, 0);
     var winPcts = pcts.filter(function (n) { return n > 0; });
@@ -9373,8 +9417,8 @@
         value: num(pf, 2),
         tone: pf >= 1 ? "up" : "down",
         note: pf >= 1
-          ? "Gross wins cover gross losses."
-          : "Gross wins don’t cover losses (need >1)."
+          ? "Net wins cover net losses (after fees)."
+          : "Net wins don’t cover net losses (need >1)."
       });
     }
     if (exp != null) {
@@ -9501,7 +9545,7 @@
         : t.date ? Date.parse(t.date + "T12:00:00")
         : t.openedAt ? Date.parse(t.openedAt) : null;
       rows.push({ coin: t.coin || "?", setup: t.setup || "", net: c.netPlGbp,
-        r: c.rMultiple, ms: isFinite(ms) ? ms : null, idx: i });
+        r: c.netRMultiple, ms: isFinite(ms) ? ms : null, idx: i });
     });
     rows.sort(function (a, b) {
       var am = a.ms == null ? 0 : a.ms, bm = b.ms == null ? 0 : b.ms;
@@ -11503,7 +11547,7 @@
     var f=cdFrame(true),out=f.out,tape=f.t,managing=!!f.inWhy;
     nsLogSizer(f);   // NOSTOP-ABCD-1 B
     var nsC=nsCfg(),nsOn=nsC.style==='nostop'&&!managing,nsP=nsPlanFor(state.settings.coinTicker);
-    var ticket='<section class="cd-card cd-ticket"><header><h3>Your ticket</h3></header><p class="cd-small">Saved draft prices. Entry edits do not update Stop or Target; use a reviewed BP1 proposal or edit them yourself.</p>'+(cdMismatch(f)?'<p class="cd-warning">Draft needs review: entry '+esc(priceGbp(Number(state.sizer.entry),5))+' is more than 15% from the current quote '+esc(priceGbp(tape.price,5))+'. It may be intentional; no prices have been changed.</p>':'')+'<div class="cluster"><div class="cluster-row cols-3">'+field('Entry','sizer.entry',state.sizer.entry,'number','entry')+field('Stop','sizer.stop',state.sizer.stop,'number','stop')+field('Target','sizer.target',state.sizer.target,'number','target')+'</div></div>'+(out.invalid?'':rrTargetRow(state.sizer.entry,state.sizer.stop,state.sizer.target,out.rewardRisk))+'<div class="cd-metrics"><div'+(out.invalid?' class="cd-metric-bad"':'')+'><small>If stop hits</small><b>'+esc(out.invalid?'—':gbp(out.amountAtRisk))+'</b><small>'+esc(num(state.settings.riskPct,2)+'% of capital')+'</small></div><div class="'+(out.invalid||out.rewardRisk==null?'':(out.rewardRisk<(state.settings.minRr||1.5)?'cd-metric-bad':'cd-metric-ok'))+'"><small>Reward / risk</small><b>'+esc(out.rewardRisk==null?'—':num(out.rewardRisk,2)+'R')+'</b><small class="cd-metric-thr">min '+num(state.settings.minRr||1.5,2)+'R</small></div><div><small>Position estimate</small><b>'+esc(out.invalid?'—':gbp(out.positionGbp))+'</b></div></div><p class="cd-small">'+esc(gbp(state.settings.capitalGbp)+' capital · '+(out.invalid?'Review price order':num(out.stopDistancePct,2)+'% entry-to-stop distance')+' · estimates before execution differences')+'</p></section>';
+    var ticket='<section class="cd-card cd-ticket"><header><h3>Your ticket</h3></header><p class="cd-small">Saved draft prices. Entry edits do not update Stop or Target; use a reviewed BP1 proposal or edit them yourself.</p>'+(cdMismatch(f)?'<p class="cd-warning">Draft needs review: entry '+esc(priceGbp(Number(state.sizer.entry),5))+' is more than 15% from the current quote '+esc(priceGbp(tape.price,5))+'. It may be intentional; no prices have been changed.</p>':'')+'<div class="cluster"><div class="cluster-row cols-3">'+field('Entry','sizer.entry',state.sizer.entry,'number','entry')+field('Stop','sizer.stop',state.sizer.stop,'number','stop')+field('Target','sizer.target',state.sizer.target,'number','target')+'</div></div>'+(out.invalid?'':rrTargetRow(state.sizer.entry,state.sizer.stop,state.sizer.target,out.rewardRisk))+'<div class="cd-metrics"><div'+(out.invalid?' class="cd-metric-bad"':'')+'><small>If stop hits</small><b>'+esc(out.invalid?'—':gbp(out.amountAtRisk))+'</b><small>'+esc(num(state.settings.riskPct,2)+'% of capital')+'</small></div><div class="'+(out.invalid||out.rewardRisk==null?'':(out.rewardRisk<(state.settings.minRr||1.5)?'cd-metric-bad':'cd-metric-ok'))+'"><small>Reward / risk</small><b>'+esc(out.rewardRisk==null?'—':num(out.rewardRisk,2)+'R')+'</b><small class="cd-metric-thr">min '+num(state.settings.minRr||1.5,2)+'R</small></div><div><small>Position estimate</small><b>'+esc(out.invalid?'—':gbp(out.positionGbp))+'</b>'+(out.capped?'<small class="cd-metric-thr">capped at 100% of capital · actual risk '+esc(gbp(out.amountAtRisk))+'</small>':'')+'</div></div><p class="cd-small">'+esc(gbp(state.settings.capitalGbp)+' capital · '+(out.invalid?'Review price order':num(out.stopDistancePct,2)+'% entry-to-stop distance')+' · estimates before execution differences')+'</p></section>';
     var pd=cdPlanGate(f),pst=(f.plan&&f.plan.status)||'';
     var planMeta=pd.ok?'Complete setup':pst==='ENTRY_NEEDED'?'Enter your bid first':pst==='DATA_MISSING'?'Data missing':'No complete setup';
     var plansAll=(state.plans||[]).length,plansMeta=plansAll?plansAll+' saved':'None saved';
@@ -11585,7 +11629,7 @@
     var bestSetup = null, bestPL = -Infinity;
     var worstSetup = null, worstPL = Infinity;
     Object.keys(bySetup).forEach(function(s) {
-      if (bySetup[s].count >= 2) {
+      if (bySetup[s].count >= 5) {
         if (bySetup[s].pl > bestPL) { bestPL = bySetup[s].pl; bestSetup = s; }
         if (bySetup[s].pl < worstPL) { worstPL = bySetup[s].pl; worstSetup = s; }
       }
@@ -11595,7 +11639,11 @@
     if (worstSetup && worstPL < 0) insights.push({ type: 'warning', icon: '⚠️', text: 'Worst setup: ' + worstSetup + ' (' + gbp(worstPL) + ' total). Consider avoiding.' });
     
     // 4. Time-based insight
-    var recentTrades = closed.slice(-10);
+    var recentTrades = closed.slice().sort(function (a, b) {
+      var am = a.closedAt ? Date.parse(a.closedAt) : Date.parse((a.date || "") + "T12:00:00");
+      var bm = b.closedAt ? Date.parse(b.closedAt) : Date.parse((b.date || "") + "T12:00:00");
+      return (isFinite(bm) ? bm : 0) - (isFinite(am) ? am : 0);
+    }).slice(0, 10);
     var recentWins = recentTrades.filter(function(t) {
       var c = computeTrade(t, settings);
       return c.netPlGbp > 0;
@@ -11622,7 +11670,8 @@
       html += '<span style="font-size:11px;color:' + color + ';">' + insight.text + '</span>';
       html += '</div>';
     });
-    html += '<p style="font-size:10px;color:#8b949e;margin:8px 0 0 0;">Based on your last ' + closed.length + ' closed trades</p>';
+    html += '<p style="font-size:10px;color:#8b949e;margin:8px 0 0 0;">Based on ' + closed.length + ' closed trades' +
+      (closed.length < 20 ? ' — small sample, treat as noise until 20+' : '') + '</p>';
     html += '</div>';
     
     return html;
@@ -12847,8 +12896,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("25 Dec 2026 — Money safety (v9.1)",
+          "<p class=\"update-when\">Latest. Sizing and journal maths — verdict gates unchanged.</p>" +
+          "<p>Position size is now <b>capped at 100% of capital</b> and <b>fees count inside your risk</b>, so the amount at risk is what a stop-out really costs. Fee defaults match Revolut X (<b>0% buy / 0.09% sell</b>), 0/0 is allowed, negative fees are ignored. The day loss cap now counts trades by <b>close date</b>, Sell rows show P/L the right way round, profit factor and Net R are <b>after fees</b>, and Smart Insights reads your <b>newest</b> 10 trades with a small-sample warning.</p>", true) +
         manualSec("25 Dec 2026 — Indicators made true (v9)",
-          "<p class=\"update-when\">Latest. Verdicts will change — that is the point.</p>" +
+          "<p class=\"update-when\">Previous pass. Verdicts will change — that is the point.</p>" +
           "<p>Daily closes are now <b>real daily bars</b> with timestamps and daily highs (they were hourly points wearing a daily label). Daily and hourly RSI are both <b>true Wilder RSI(14)</b>, ATR is Wilder, volume uses one median definition, and Reach uses the last 16 <b>daily highs</b>. <b>Missing or stale evidence now waits</b> instead of passing: a fresh price alone never unlocks BUY. MACD needs 50 completed 4h bars before it claims a crossover. Expect some BUYs to become WAIT and some WAITs to change — the labels finally mean what they say.</p>", true) +
         manualSec("25 Dec 2026 — Green stack at the top (v8.11)",
           "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
