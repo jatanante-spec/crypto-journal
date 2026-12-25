@@ -56,7 +56,7 @@ check(runtime.includes('border-radius:999px'), 'sign-in buttons are pills');
 check(runtime.includes('border-radius:14px;font-size:16px'), 'sign-in inputs soft, 16px');
 
 /* version + What's new */
-check(runtime.includes("window.CJ_VERSION = 'v8.10 · 24 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v8.11 · 25 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
 check(app.includes('22 Dec 2026 — Soft Modern (v5)'), "What's new entry for v5");
 check(app.indexOf('Soft Modern (v5)') < app.indexOf('Insight (v4)'), "What's new newest first");
 check(pkg.scripts.test.includes('test_soft_modern.mjs'), 'suite wired into npm test');
