@@ -94,7 +94,8 @@ async function peekLive(coinId, vs, ticker) {
   let hourlyVolumes = [];
   let hourlyAts = [];
   let atrHourly = 0;
-  if (settled[1].status === "fulfilled") closes = settled[1].value;
+  let dailyMeta = null;
+  if (settled[1].status === "fulfilled") { closes = settled[1].value.closes || []; dailyMeta = settled[1].value; }
   else console.warn("peek closes failed: " + settled[1].reason);
   if (settled[2].status === "fulfilled") {
     const hourPack = settled[2].value;
@@ -110,6 +111,7 @@ async function peekLive(coinId, vs, ticker) {
   return {
     market: market,
     closes: closes,
+    dailyMeta: dailyMeta,
     hourly: hourly,
     hourlyVolumes: hourlyVolumes,
     hourlyAts: hourlyAts,
@@ -134,8 +136,10 @@ async function fetchLive(coinId, vs, ticker) {
   let hourlyAts = [];
   let atr14 = 0;
   let atrHourly = 0;
+  let dailyMeta = null;
   try {
-    closes = await fetchDailyCloses(coinId, vs, ticker);
+    const pack = await fetchDailyCloses(coinId, vs, ticker);
+    closes = pack.closes || []; dailyMeta = pack;
   } catch (err) {
     console.warn("closes failed after market ok: " + err);
   }
@@ -161,6 +165,7 @@ async function fetchLive(coinId, vs, ticker) {
   return {
     market: market,
     closes: closes,
+    dailyMeta: dailyMeta,
     hourly: hourly,
     hourlyVolumes: hourlyVolumes,
     hourlyAts: hourlyAts,
@@ -407,12 +412,11 @@ function atrFromBars_(bars) {
     if (!isFinite(high) || !isFinite(low) || !isFinite(prev)) continue;
     trs.push(Math.max(high - low, Math.abs(high - prev), Math.abs(low - prev)));
   }
-  const window = trs.slice(-14);
-  if (window.length < 14) throw new Error("Need 15 bars for ATR(14).");
-  const sum = window.reduce(function (a, b) {
-    return a + b;
-  }, 0);
-  return sum / window.length;
+  if (trs.length < 14) throw new Error("Need 15 bars for ATR(14).");
+  // TRUE-INDICATORS-1: Wilder ATR(14) — seed with mean of first 14 TRs, then smooth.
+  let atr = trs.slice(0, 14).reduce(function (a, b) { return a + b; }, 0) / 14;
+  for (let i = 14; i < trs.length; i++) atr = (atr * 13 + trs[i]) / 14;
+  return atr;
 }
 
 async function fetchAtrFromCoinGecko_(id, currency) {
@@ -486,26 +490,51 @@ async function fetchDailyCloses(coinId, vs, ticker) {
   const id = String(coinId || "solana");
   const currency = String(vs || "gbp").toLowerCase();
   const symbol = String(ticker || "SOL").toUpperCase();
-  // FAST-PRICES-1: daily closes change once a day; reuse for 12h per isolate.
-  const cacheKey = "closes90:" + id + ":" + currency;
+  // TRUE-INDICATORS-1: genuine daily bars with timestamps + highs. Yahoo 1d
+  // first (real daily highs for Reach); CoinGecko days=120 fallback (>90d
+  // auto-granularity is daily; days=90 was hourly in disguise). Cached 12h.
+  const cacheKey = "dailyPack2:" + id + ":" + currency;
   const hit = edgeCache.get(cacheKey);
-  if (hit) { try { const v = JSON.parse(hit); if (Array.isArray(v) && v.length >= 14) return v; } catch (_) {} }
+  if (hit) { try { const v = JSON.parse(hit); if (v && Array.isArray(v.closes) && v.closes.length >= 14) return v; } catch (_) {} }
   const errors = [];
   try {
-    const cg = await fetchClosesFromCoinGecko_(id, currency);
-    try { edgeCache.put(cacheKey, JSON.stringify(cg), 12 * 3600); } catch (_) {}
-    return cg;
-  } catch (err) {
-    errors.push(err.message);
-  }
+    const pack = await fetchDailyPackFromYahoo_(symbol, currency);
+    try { edgeCache.put(cacheKey, JSON.stringify(pack), 12 * 3600); } catch (_) {}
+    return pack;
+  } catch (err) { errors.push(err.message); }
   try {
-    const yahoo = (await fetchClosesFromYahoo_(symbol, currency)).slice(-60);
-    try { edgeCache.put(cacheKey, JSON.stringify(yahoo), 12 * 3600); } catch (_) {}
-    return yahoo;
-  } catch (err) {
-    errors.push(err.message);
-  }
+    const pack = await fetchClosesFromCoinGecko_(id, currency);
+    try { edgeCache.put(cacheKey, JSON.stringify(pack), 12 * 3600); } catch (_) {}
+    return pack;
+  } catch (err) { errors.push(err.message); }
   throw new Error("Closes fetch failed. " + errors.join(" | "));
+}
+function validateDailyPack_(pack) {
+  const ats = pack.ats || [];
+  if (!pack.closes || pack.closes.length < 14 || ats.length !== pack.closes.length) throw new Error("Daily pack too short.");
+  for (let i = 1; i < ats.length; i++) {
+    const gap = ats[i] - ats[i - 1];
+    if (!(gap >= 20 * 3600000 && gap <= 28 * 3600000)) throw new Error("Daily spacing invalid (" + Math.round(gap / 3600000) + "h).");
+  }
+  if (Date.now() - ats[ats.length - 1] > 72 * 3600000) throw new Error("Daily closes stale.");
+  return pack;
+}
+async function fetchDailyPackFromYahoo_(ticker, currency) {
+  const pack = await yahooChartPack_(ticker, currency, "1d", "6mo");
+  const chart = pack.chart;
+  const raw = chart.indicators && chart.indicators.quote && chart.indicators.quote[0];
+  const closes = [], ats = [], highs = [];
+  const n = (chart.timestamp || []).length;
+  for (let i = 0; i < n; i++) {
+    const c = raw && raw.close ? Number(raw.close[i]) : NaN;
+    const h = raw && raw.high ? Number(raw.high[i]) : NaN;
+    const ts = Number(chart.timestamp[i]) * 1000;
+    if (!(c > 0) || !(h > 0) || !(ts > 0)) continue;
+    // Drop the still-forming current UTC day: only completed days count.
+    if (ts >= Math.floor(Date.now() / 86400000) * 86400000) continue;
+    closes.push(c); ats.push(ts); highs.push(Math.max(h, c));
+  }
+  return validateDailyPack_({ closes: closes.slice(-60), ats: ats.slice(-60), highs: highs.slice(-60), source: pack.viaUsd ? "Yahoo daily · USD→GBP" : "Yahoo daily" });
 }
 
 async function fetchMarketFromCoinGeckoMarkets_(id, currency) {
@@ -564,13 +593,13 @@ async function fetchClosesFromCoinGecko_(id, currency) {
     encodeURIComponent(id) +
     "/market_chart?vs_currency=" +
     encodeURIComponent(currency) +
-    "&days=90";
+    "&days=120";
   const data = await fetchJson_(url);
   const prices = data.prices || [];
   if (!prices.length) throw new Error("CoinGecko market_chart returned no prices.");
-  return prices.map(function (row) {
-    return Number(row[1]);
-  }).slice(-60);
+  const rows = prices.filter(function (r) { return Number(r[0]) > 0 && Number(r[1]) > 0; }).slice(-60);
+  // No daily highs from market_chart: highs null, Reach treats as missing.
+  return validateDailyPack_({ closes: rows.map(function (r) { return Number(r[1]); }), ats: rows.map(function (r) { return Number(r[0]); }), highs: null, source: "CoinGecko daily" });
 }
 
 async function fetchMarketFromYahoo_(ticker, currency) {
@@ -1366,7 +1395,7 @@ async function cronRefreshV1() {
       sbRest(env, "/coin_library?select=user_id,ticker,coin_id,vs_currency,is_favourite,is_archived&limit=5000"),
       sbRest(env, "/journal_trades?select=user_id,coin,exit_price&exit_price=is.null&limit=1000"),
       sbRest(env, "/saved_plans?select=user_id,coin,coin_id,vs_currency,status&limit=1000"),
-      sbRest(env, "/market_snapshots?select=user_id,ticker,coin_id,quote_at,evidence_at,hourly_bar_at,status,next_retry_at,closes_at:evidence->>closesAt,closes:evidence->closes&limit=5000"),
+      sbRest(env, "/market_snapshots?select=user_id,ticker,coin_id,quote_at,evidence_at,hourly_bar_at,status,next_retry_at,closes_at:evidence->>closesAt,closes:evidence->closes,daily_meta:evidence->dailyMeta&limit=5000"),
     ]);
     const universe = cronCoinUniverse({
       settingsRows: reads[0] || [], coinRows: reads[1] || [],
@@ -1432,7 +1461,7 @@ async function cronRefreshV1() {
       candidates.push({
         userId: u.userId, ticker: c.ticker, id: c.id, vs: c.vs, priority: c.priority,
         evidenceAt: snap.evidence_at || null, nextRetryAt: snap.next_retry_at || null,
-        closesAt: snap.closes_at || null, previousCloses: Array.isArray(snap.closes) ? snap.closes : null,
+        closesAt: snap.closes_at || null, previousCloses: Array.isArray(snap.closes) ? snap.closes : null, previousDailyMeta: snap.daily_meta || null,
       });
     }));
     const slice = cronSelectEvidence(candidates, Date.now(), CRON_EVIDENCE_PER_RUN);
@@ -1450,16 +1479,17 @@ async function cronRefreshV1() {
         if (!pack || !Array.isArray(pack.closes) || pack.closes.length < 15 || !pack.feed || pack.feed.status === "UNAVAILABLE") {
           throw new Error("Hourly evidence unavailable for " + c.ticker);
         }
-        let closes = c.previousCloses || null, closesAt = c.closesAt || null;
+        let closes = c.previousCloses || null, closesAt = c.closesAt || null, dailyMeta = c.previousDailyMeta || null;
         if (needCloses) {
           if (settled[1].status === "rejected") throw settled[1].reason;
-          closes = settled[1].value;
+          closes = settled[1].value && settled[1].value.closes;
+          dailyMeta = settled[1].value || null;
           if (!Array.isArray(closes) || closes.length < 14) throw new Error("Daily closes unavailable for " + c.ticker);
           closesAt = new Date().toISOString();
         }
         const evidence = {
           version: 1,
-          closes: closes, closesAt: closesAt,
+          closes: closes, closesAt: closesAt, dailyMeta: dailyMeta,
           hourly: (pack.closes || []).slice(-168),
           hourlyVolumes: (pack.volumes || []).slice(-168),
           hourlyAts: (pack.ats || []).slice(-168),
