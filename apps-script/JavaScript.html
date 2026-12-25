@@ -956,8 +956,8 @@
       state.hourlyVolumes = book.hourlyVolumes || [];
       state.hourlyAts = book.hourlyAts || [];
       var tape = computeTape(book.market, book.closes || []);
-      var tideOk = !tape.tideDown;
-      var hourOk = tape.hourRsi == null || !!tape.hourCool;
+      var tideOk = tape.trend != null && !tape.tideDown;
+      var hourOk = tape.hourRsi != null && !!tape.hourCool && !(tape.evidenceMissing && tape.evidenceMissing.length);
       var locOk = tape.locPct != null && tape.locPct < 50 && !tape.nearHigh;
       var bias = "WAIT";
       if (tideOk && hourOk && locOk && !tape.overbought && !tape.hourHot) bias = "LOOK";
@@ -1032,12 +1032,7 @@
     var closes = live && live.closes ? live.closes : [];
     if (closes.length) {
       var norm = normalizeCloses(closes);
-      if (norm.length >= 14) book.closes = norm;
-      else {
-        var padded = norm.slice();
-        while (padded.length < 16) padded.unshift(padded[0] || Number(book.market.price) || 0);
-        book.closes = padded.slice(-16);
-      }
+      if (norm.length >= 14) { book.closes = norm; book.market.dailyMeta = live.dailyMeta || null; }
     }
     if (book.market.atrDataVersion !== 2) book.market.atr14 = 0;
     book.market.atrDataVersion = live && live.atrDataVersion === 2 ? 2 : 0;
@@ -2152,7 +2147,8 @@
       if (v != null && isFinite(Number(v)) && Number(v) >= 0) prior.push(Number(v));
     }
     if (prior.length < 5) return { kind: null, label: "", say: "" };
-    var mean = avg(prior);
+    var sorted = prior.slice().sort(function(a,b){return a-b;});
+    var mean = sorted.length % 2 ? sorted[Math.floor(sorted.length/2)] : (sorted[sorted.length/2-1]+sorted[sorted.length/2])/2;
     if (!(mean > 0)) return { kind: null, label: "", say: "" };
     if (last >= mean * 1.4) {
       return {
@@ -2248,22 +2244,35 @@
     return {state:state,label:label,say:say,ratio:ratio,baseline:baseline,last:last,barAt:ats.length?ats[ats.length-1]:null,source:feed.source||"Hourly feed",sourceStatus:feed.status||"READY",ready:true,priorCount:prior.length};
   }
 
-  function rsiSeriesEnd(closes, endIdx, period) {
+  /* TRUE-INDICATORS-1: Wilder RSI(14) everywhere — gate daily, gate hour,
+     Scout badge and divergence all use this one definition. Needs 15 closes;
+     flat series reads 50, never 100. */
+  function wilderRsi(closes, period) {
     period = period || 14;
-    if (endIdx < period) return null;
-    var gains = [];
-    var losses = [];
-    var i;
-    for (i = endIdx - period + 1; i <= endIdx; i++) {
-      var ch = closes[i] - closes[i - 1];
-      gains.push(Math.max(ch, 0));
-      losses.push(Math.max(-ch, 0));
-    }
-    var ag = avg(gains);
-    var al = avg(losses);
+    if (!closes || closes.length < period + 1) return null;
+    var ag = 0, al = 0, i, ch;
+    for (i = 1; i <= period; i++) { ch = closes[i] - closes[i - 1]; ag += Math.max(ch, 0) / period; al += Math.max(-ch, 0) / period; }
+    for (i = period + 1; i < closes.length; i++) { ch = closes[i] - closes[i - 1]; ag = (ag * (period - 1) + Math.max(ch, 0)) / period; al = (al * (period - 1) + Math.max(-ch, 0)) / period; }
     if (al === 0) return ag === 0 ? 50 : 100;
-    if (ag == null || al == null) return null;
     return 100 - 100 / (1 + ag / al);
+  }
+  function rsiSeriesEnd(closes, endIdx, period) {
+    if (!closes || endIdx < (period || 14)) return null;
+    return wilderRsi(closes.slice(0, endIdx + 1), period);
+  }
+  /* Daily evidence is only real with timestamped, daily-spaced closes whose
+     last completed day is recent. Anything else is missing, not a pass. */
+  function dailyEvidenceProblem(market, closes) {
+    var meta = market && market.dailyMeta;
+    if (!closes || closes.length < 15) return "daily closes";
+    if (!meta || !Array.isArray(meta.ats) || meta.ats.length !== closes.length) return "daily timestamps";
+    for (var i = 1; i < meta.ats.length; i++) {
+      var gap = meta.ats[i] - meta.ats[i - 1];
+      if (!(gap >= 20 * 3600000 && gap <= 28 * 3600000)) return "daily spacing";
+    }
+    if (Date.now() - meta.ats[meta.ats.length - 1] > 72 * 3600000) return "daily closes stale";
+    if (!Array.isArray(meta.highs) || meta.highs.length !== closes.length) return "daily highs";
+    return "";
   }
 
   /** Bullish divergence: price lower low + RSI higher low on last ~5–8 bars. Soft early-warning only. */
@@ -2351,9 +2360,10 @@
 
   function recentHighPx() {
     var high = Number(state.market && state.market.high24h) || 0;
-    var closes = (state.closes || []).slice(-16);
-    for (var i = 0; i < closes.length; i++) {
-      var c = Number(closes[i]);
+    var meta = state.market && state.market.dailyMeta;
+    var highs = meta && Array.isArray(meta.highs) ? meta.highs.slice(-16) : [];
+    for (var i = 0; i < highs.length; i++) {
+      var c = Number(highs[i]);
       if (c > high) high = c;
     }
     return high;
@@ -3483,9 +3493,9 @@
     var checks = [
       { name: "Ticket", pass: !sizerOut.invalid, note: sizerOut.invalid ? "broken" : "ok" },
       { name: "R:R", pass: (rr != null && rr >= minRr) || !!(opts && opts.turnRr), note: rr == null ? "—" : num(rr, 2) },
-      { name: "Tide", pass: !tape.tideDown, note: tape.tide || "—" },
-      { name: "RSI", pass: !tape.overbought, note: tape.rsi == null ? "—" : num(tape.rsi, 0) },
-      { name: "Hour", pass: tape.hourRsi == null || tape.hourCool, note: tape.hourRsi == null ? "—" : num(tape.hourRsi, 0) },
+      { name: "Tide", pass: tape.trend != null && !tape.tideDown, note: tape.trend == null ? "no data" : tape.tide || "—" },
+      { name: "RSI", pass: tape.rsi != null && !tape.overbought, note: tape.rsi == null ? "no data" : num(tape.rsi, 0) },
+      { name: "Hour", pass: tape.hourRsi != null && tape.hourCool, note: tape.hourRsi == null ? "no data" : num(tape.hourRsi, 0) },
       { name: "Spot", pass: dip, note: tape.locLabel || "—" },
       { name: "Reach", pass: !reach.far, note: reach.far ? "above 16d" : "in 16d" },
       { name: "In", pass: !inWhy || preview, note: inWhy ? (preview ? "preview" : "open") : "flat" },
@@ -3509,6 +3519,8 @@
     var climate;
     if (!setupOk) {
       climate = { go: "NO-GO", tone: "UNFAVOURABLE", why: "R:R " + (rr == null ? "—" : num(rr, 2)) + " is under " + num(minRr, 1) + ". Skip the thin target." };
+    } else if (tape.evidenceMissing && tape.evidenceMissing.length) {
+      climate = { go: "WAIT", tone: "MIXED", why: "Not enough data yet — missing " + tape.evidenceMissing.join(", ") + ". Fetch/refresh and wait for real evidence; a fresh price alone does not unlock BUY." };
     } else if (room && !session.halt && !inWhy) {
       climate = { go: "NO-GO", tone: "UNFAVOURABLE", why: room };
     } else if (reach.far) {
@@ -3575,16 +3587,7 @@
   }
 
   function computeTrend(closes) {
-    var gains = [], losses = [];
-    for (var i = 1; i < closes.length; i++) {
-      var ch = closes[i] - closes[i - 1];
-      gains.push(Math.max(ch, 0));
-      losses.push(Math.max(-ch, 0));
-    }
-    var avgGain = avg(gains), avgLoss = avg(losses);
-    var rsi = null;
-    if (avgLoss === 0) rsi = 100;
-    else if (avgGain != null && avgLoss != null) rsi = 100 - 100 / (1 + avgGain / avgLoss);
+    var rsi = wilderRsi(closes || [], 14);
     var rsiReading = rsi == null ? "—" : rsi >= 70 ? "OVERBOUGHT — risky to buy" : rsi <= 30 ? "OVERSOLD — possible bounce" : "NEUTRAL";
     var sma7 = closes.length >= 7 ? avg(closes.slice(-7)) : null;
     var sma14 = closes.length >= 14 ? avg(closes.slice(-14)) : null;
@@ -3845,7 +3848,7 @@
     else if (alignedUp) trendLabel += " ok";
     var hourCloses = state.hourly || [];
     var hour = hourCloses.length >= 15 ? computeTrend(hourCloses) : { rsi: null, trend: null };
-    var hourRsi = hourCloses.length >= 15 ? rsiSeriesEnd(hourCloses, hourCloses.length - 1, 14) : null;
+    var hourRsi = wilderRsi(hourCloses, 14);
     var hourTrend = hour.trend || null;
     var hourHot = hourRsi != null && hourRsi >= 70;
     var hourCool = hourRsi != null && hourRsi < 60;
@@ -3896,6 +3899,7 @@
       volLast: volEvidence.last, volBarAt: volEvidence.barAt, volSource: volEvidence.source,
       volSourceStatus: volEvidence.sourceStatus, volReady: !!volEvidence.ready,
       divFrame: divFrame, divSay: divSay,
+      evidenceMissing: (function(){var miss=[];var dp=dailyEvidenceProblem(market,closes);if(dp)miss.push(dp);if(t.rsi==null)miss.push('daily RSI');if(t.trend==null)miss.push('Tide');if(hourRsi==null)miss.push('hourly RSI');var hats=state.hourlyAts||[];var hlast=hats.length?Date.parse(hats[hats.length-1]):NaN;if(hourRsi!=null&&(!isFinite(hlast)||Date.now()-hlast>3*3600000))miss.push('hourly evidence stale');return miss;})(),
       swings: swings,
       swingReady: !!swings.ready,
       swingLow: swings.swingLow,
@@ -5670,7 +5674,7 @@
     if(!(minRr>0)||!(recentHigh>0))return no('Minimum reward/risk and the 16-day reference are required.','DATA_MISSING');
     var cl=bars.map(function(b){return b.c;}),pv=swingPivots(cl),tr=[];
     for(var i=1;i<bars.length;i++)tr.push(Math.max(bars[i].h-bars[i].l,Math.abs(bars[i].h-bars[i-1].c),Math.abs(bars[i].l-bars[i-1].c)));
-    var a4=avg(tr.slice(-14));p.atr4h=a4;
+    var a4=null;if(tr.length>=14){a4=avg(tr.slice(0,14));for(var ti=14;ti<tr.length;ti++)a4=(a4*13+tr[ti])/14;}p.atr4h=a4;
     if(!(a4>0))return no('4-hour volatility (ATR) is unavailable.','DATA_MISSING');
     var below=pv.lows.filter(function(x){return x.px<e;});
     if(!below.length)return no('No confirmed 4-hour swing low below your entry in the last 14 days, so there is no structural stop.');
@@ -5756,7 +5760,7 @@
     if(session.halt)add('Account','Day stop',session.reason||'Daily loss/streak limit is active.');
     if(session.haltProfit)add('Account','Day bank',session.reason||'Daily profit limit is active.');
     var room=roomWhy(out,session);if(room)add('Account','Risk room',room);
-    var labels={Ticket:['Ticket','Invalid entry / stop / target',out.invalidReason||'Review ticket geometry.'],'R:R':['Ticket','Reward/risk below minimum','Current '+(out.rewardRisk==null?'unavailable':num(out.rewardRisk,2)+'R')+'; minimum '+num(Number(state.settings.minRr)||1.5,2)+'R. Do not move the stop just to pass this test.'],Fetch:['Data','Quote sample / stale',optFetch||fetchBlockWhy()],Reach:['Ticket','Target beyond recent reference','Typed target exceeds the existing recent-high check (reference '+priceGbp(optHigh,4)+', 0.5% tolerance). The reference uses up to 16 daily closes plus the current 24h high—not all intraday highs from 16 days.'],Tide:['Timing','Daily Tide down',(function(){var tr=computeTrend((opts&&opts.closes)||state.closes||[]);return tr.sma7!=null&&tr.sma14!=null&&tape.trend==='DOWN'?'7-day average '+priceGbp(tr.sma7,4)+' is under the 14-day average '+priceGbp(tr.sma14,4)+' ('+num((tr.sma14-tr.sma7)/tr.sma14*100,2)+'% apart). Waits until it crosses back above; an improving hour does not override this.':'Hourly trend fallback points down; waits until it turns.';})()],RSI:['Timing','Daily RSI hot','Daily RSI '+num(tape.rsi,1)+' is at least 70.'],Hour:['Timing','Hourly RSI not cool','Hourly RSI '+num(tape.hourRsi,1)+' must be below 60 ('+num(tape.hourRsi-60,1)+' points away).'],Spot:['Timing','Current quote in the upper half','Range position '+num(tape.locPct,1)+'%; needs the quote under the 24h midpoint '+priceGbp(tape.mid,4)+'. This checks the live quote, not your resting limit.']};
+    var labels={Ticket:['Ticket','Invalid entry / stop / target',out.invalidReason||'Review ticket geometry.'],'R:R':['Ticket','Reward/risk below minimum','Current '+(out.rewardRisk==null?'unavailable':num(out.rewardRisk,2)+'R')+'; minimum '+num(Number(state.settings.minRr)||1.5,2)+'R. Do not move the stop just to pass this test.'],Fetch:['Data','Quote sample / stale',optFetch||fetchBlockWhy()],Reach:['Ticket','Target beyond recent reference','Typed target exceeds the existing recent-high check (reference '+priceGbp(optHigh,4)+', 0.5% tolerance). The reference uses the last 16 daily highs plus the current 24h high.'],Tide:['Timing','Daily Tide down',(function(){var tr=computeTrend((opts&&opts.closes)||state.closes||[]);return tr.sma7!=null&&tr.sma14!=null&&tape.trend==='DOWN'?'7-day average '+priceGbp(tr.sma7,4)+' is under the 14-day average '+priceGbp(tr.sma14,4)+' ('+num((tr.sma14-tr.sma7)/tr.sma14*100,2)+'% apart). Waits until it crosses back above; an improving hour does not override this.':'Hourly trend fallback points down; waits until it turns.';})()],RSI:['Timing','Daily RSI hot','Daily RSI '+num(tape.rsi,1)+' is at least 70.'],Hour:['Timing','Hourly RSI not cool','Hourly RSI '+num(tape.hourRsi,1)+' must be below 60 ('+num(tape.hourRsi-60,1)+' points away).'],Spot:['Timing','Current quote in the upper half','Range position '+num(tape.locPct,1)+'%; needs the quote under the 24h midpoint '+priceGbp(tape.mid,4)+'. This checks the live quote, not your resting limit.']};
     ['Fetch','Ticket','R:R','Reach','Tide','RSI','Hour','Spot'].forEach(function(k){var test=checks.filter(function(x){return x.name===k;})[0];if(test&&!test.pass){var l=labels[k];add(l[0],l[1],l[2]);}});
     if(tape.action==='STAND ASIDE'||tape.action==="DON'T BUY")add('Timing','Tape action blocks entry',tape.reason||tape.action);
     if(optFetch)rows.forEach(function(r){if(r.group==='Timing')r.group='Cached timing · refresh to reassess';});
@@ -5764,7 +5768,7 @@
   }
   function p1GatesHtml(tape,out,session,verdict,plan){
     var rows=p1GateReasons(tape,out,session,verdict,plan),c=hourlyMarketContext();
-    return '<section class="p1-gates"><h4>'+esc(rows.length?rows.length+' active blocker'+(rows.length===1?'':'s')+' · current ticket':'No listed entry blocker')+'</h4>'+rows.map(function(r){return '<div class="p1-blocker"><b>'+esc(r.group+' · '+r.title)+'</b><p>'+esc(r.why)+'</p></div>';}).join('')+(!rows.length?'<p>The existing verdict remains '+esc(verdict.go)+'. Only an enabled Log BUY plan plus the final BUY recommendation permits recording a new ticket; nothing places an order.</p>':'')+'<p class="p1-note">Context only: '+esc((c.ready?'Hourly '+(c.hl?'higher low':'structure watch'):'Hourly evidence unavailable')+' · daily structure '+(tape.structureLabel||'unavailable')+' · daily SMA20 '+(!tape.hasMa20?'unavailable':tape.aboveMa20?'above':'below'))+'. These are not extra entry gates.</p>'+(tape.hourRsi==null?'<p class="p1-note">Hourly RSI is unavailable. The existing gate treats missing RSI as non-blocking; this release does not change that rule. P1 proposals still require validated hourly evidence and ATR.</p>':'')+p1Training('gates','Why fixing one number may still leave WAIT','Fixing one broken part does not make the whole bicycle ready.','This list exposes the checks the existing engine already uses, plus account locks that remain active in preview mode. A target problem may take priority over daily Tide, hourly cooling or location. None is removed because a recent rally looks attractive.','Read all active blockers. Keep a structurally valid stop. A new continuation buying strategy would require separate approval and testing.')+'</section>';
+    return '<section class="p1-gates"><h4>'+esc(rows.length?rows.length+' active blocker'+(rows.length===1?'':'s')+' · current ticket':'No listed entry blocker')+'</h4>'+rows.map(function(r){return '<div class="p1-blocker"><b>'+esc(r.group+' · '+r.title)+'</b><p>'+esc(r.why)+'</p></div>';}).join('')+(!rows.length?'<p>The existing verdict remains '+esc(verdict.go)+'. Only an enabled Log BUY plan plus the final BUY recommendation permits recording a new ticket; nothing places an order.</p>':'')+'<p class="p1-note">Context only: '+esc((c.ready?'Hourly '+(c.hl?'higher low':'structure watch'):'Hourly evidence unavailable')+' · daily structure '+(tape.structureLabel||'unavailable')+' · daily SMA20 '+(!tape.hasMa20?'unavailable':tape.aboveMa20?'above':'below'))+'. These are not extra entry gates.</p>'+(tape.hourRsi==null?'<p class="p1-note">Hourly RSI is unavailable. Missing evidence waits — it never passes a gate. P1 proposals still require validated hourly evidence and ATR.</p>':'')+p1Training('gates','Why fixing one number may still leave WAIT','Fixing one broken part does not make the whole bicycle ready.','This list exposes the checks the existing engine already uses, plus account locks that remain active in preview mode. A target problem may take priority over daily Tide, hourly cooling or location. None is removed because a recent rally looks attractive.','Read all active blockers. Keep a structurally valid stop. A new continuation buying strategy would require separate approval and testing.')+'</section>';
   }
   function p1TimeframesHtml(tape,c){
     var fresh=marketFreshness(),known=fresh.kind!=='sample'&&!fresh.stale;
@@ -6589,7 +6593,7 @@
     add('Fetch','Quote freshness',f.fresh.label,'Sample or stale quote blocks entry.',fetchBlockWhy()||'Quote is within the existing client freshness threshold. History components may still be unavailable.','Check that the instruments have current readings.',true,false,check('Fetch')===false?'Needs a fresh Fetch.':'');
     add('Ticket','Ticket geometry',f.out.invalid?'Invalid prices':'Stop < entry < target','Positive entry/stop/target with stop below entry and target above it.',f.out.invalidReason||'A valid ordering of numbers does not establish a structurally sound trade.','Put the numbers in the right order before assessing the plan.',true,false,f.out.invalid?(f.out.invalidReason||'Needs stop < entry < target.'):'');
     add('R:R','Reward / risk',f.out.rewardRisk==null?'Unavailable':num(f.out.rewardRisk,2)+'R / min '+num(Number(state.settings.minRr)||1.5,2)+'R','Use the configured minimum reward/risk.', 'Reward/risk = (target − entry) / (entry − stop), before costs. Do not tighten a stop merely to pass.','Possible reward must justify the planned price risk.',!f.out.invalid&&f.out.rewardRisk!=null,false,check('R:R')===false?rrNeed():'');
-    add('Reach','Target reach',quoteKnown?'Reference '+priceGbp(recentHighPx(),4):'Cached','Existing recent-high check, including 0.5% tolerance.','Reference is the maximum of up to 16 daily closes and current provider day high, not every intraday high over 16 days. It is not a forecast or a price ceiling.','A target can be outside this screening range without being impossible.',quoteKnown&&recentHighPx()>0,false,check('Reach')===false?reachNeed():'');
+    add('Reach','Target reach',quoteKnown?'Reference '+priceGbp(recentHighPx(),4):'Cached','Existing recent-high check, including 0.5% tolerance.','Reference is the maximum of the last 16 daily highs and the current 24h high. It is not a forecast or a price ceiling.','A target can be outside this screening range without being impossible.',quoteKnown&&recentHighPx()>0,false,check('Reach')===false?reachNeed():'');
     var tideSource=t.trend==='UP'||t.trend==='DOWN'?'daily':'hourly fallback';
     add('Tide','Tide filter',quoteKnown?(t.tide+' · '+tideSource):'Cached','Existing Tide-down filter waits. Daily direction is used when UP/DOWN; otherwise the existing hourly fallback is used.','The calculation is unchanged. Improving hourly structure does not override a DOWN Tide result.','A short recovery and a weak broader trend can coexist.',quoteKnown&&(t.trend==='UP'||t.trend==='DOWN'||c.ready),true,check('Tide')===false?tideNeed():'');
     add('Hour','Hourly RSI',quoteKnown&&c.ready&&t.hourRsi!=null?num(t.hourRsi,1)+' / below '+GATE.hourRsi:'Unknown / unverified','Below '+GATE.hourRsi+' when the hourly RSI input is available.','Missing hourly RSI is NON-BLOCKING in the existing engine. This tile can also be unknown when a cached RSI exists but hourly context validation fails. The actual engine result is not overridden by this display.','A missing reading is not a passed reading.',quoteKnown&&c.ready&&t.hourRsi!=null,true,hourIsWait?hourNeed():'','');
@@ -6598,7 +6602,7 @@
     a.push(cdCue('In','Open-trade lock','entry',f.inWhy?'block':'pass',f.inWhy?'Open / waiting ticket':'No open ticket','No additional entry while a ticket blocks Log.',f.inWhy||'Journal is flat for the existing lock check. Exchange orders are not queried. Preview-as-flat never removes the real lock.','Do not start another ticket just because the market looks favourable.',f.inWhy?'Waiting for your open ticket to close.':''));
     var account=f.session.halt||f.session.haltProfit||!!f.room;
     a.push(cdCue('Day','Day / risk room','entry',account?'block':'pass',f.session.haltProfit?'BANK':account?'Account limit active':'Within available risk room','Session and available-risk limits still apply.',[f.session.halt||f.session.haltProfit?f.session.reason:'',f.room].filter(Boolean).join(' ')||'Day limits and room check allow this ticket; that alone is not GO.','Keep the risk within the account allowance.',account?([f.session.halt||f.session.haltProfit?f.session.reason:'',f.room].filter(Boolean).join(' ')||'Waiting for account limits to reset.'):''));
-    add('RSI','Daily RSI',quoteKnown&&t.rsi!=null?num(t.rsi,1)+' / below 70':'Unknown / cached','The existing daily-hot filter waits at RSI 70 or above.','This reading is calculated from the cached daily series, separately from hourly RSI. Independent daily component timestamps are not stored.','The daily and hourly rhythms are different instruments.',quoteKnown&&(state.closes||[]).length>=15&&t.rsi!=null,true,check('RSI')===false?rsiNeed():'');
+    add('RSI','Daily RSI',quoteKnown&&t.rsi!=null?num(t.rsi,1)+' / below 70':'Unknown / cached','The existing daily-hot filter waits at RSI 70 or above.','Wilder RSI(14) on timestamped daily closes, separately from hourly RSI.','The daily and hourly rhythms are different instruments.',quoteKnown&&(state.closes||[]).length>=15&&t.rsi!=null,true,check('RSI')===false?rsiNeed():'');
     a.push(cdCue('Tape','Tape veto','entry',!quoteKnown?'unknown':t.action==='STAND ASIDE'||t.action==="DON'T BUY"?'wait':'pass',quoteKnown?(t.action==='STAND ASIDE'||t.action==="DON'T BUY"?t.action:t.action+' · no veto'):'Cached','Existing STAND ASIDE / DON’T BUY tape veto remains active.',t.reason,'A separate stop sign still matters, even with other green lights.',quoteKnown&&(t.action==='STAND ASIDE'||t.action==="DON'T BUY")?'Waiting for the tape veto to lift: '+(t.reason||t.action):''));
     function context(id,name,value,known,rule,detail){a.push(cdCue(id,name,'context',known?'context':'unknown',known?value:'Unavailable / unverified',rule,detail,'Context explains conditions. It never unlocks buying by itself.'));}
     context('Recovery','Hourly recovery',f.observation.trend+' · '+f.observation.watch,c.ready,'T1 completed-hour observations, not entry approval.',f.observation.reason);
@@ -7208,7 +7212,7 @@
 
   function bpFeedHtml(){var f=state.market.hourlyFeed,sw=state.market.swing4h,swp=swingFeedProblem(sw,state.settings.coinId,state.settings.vsCurrency);return '<details class="cd-fold" data-cd-fold="candle-feed"><summary>Candle data · '+esc(f&&f.status==='READY'?f.source:'inspect availability')+'</summary><div>'+'<p>'+esc(swp?'4-hour swings: '+swp:'4-hour swings: '+sw.count+' bars (14 days) · last bar '+swingAt(sw.barAt)+' · '+sw.source)+'</p>'+(f?'<p>'+esc('Status: '+f.status+' · '+f.source+' · '+String(f.currency||'unknown').toUpperCase())+'</p><p>'+esc('Last completed candle: '+(f.barAt||'unavailable')+' · '+(f.count||0)+' hourly observations')+'</p><p>'+esc(f.note||'')+'</p>'+(Array.isArray(f.attempts)?f.attempts:[]).map(function(a){return '<p>'+esc(a.source+': '+a.status+(a.reason?' — '+a.reason:''))+'</p>';}).join(''):'<p>No BP1 candle report yet. Install the BP1 backend and Fetch. Older saved hourly ATR may still be present, but its separate provider metadata was not retained.</p>')+'<p class="cd-small">Quote/range and candle providers can differ. No Revolut order-book or fill data is available. A chart refresh is not proof that candle-based planning is ready.</p></div></details>';}
   function cdDataHtml(f,inner){if(inner)return '<div>'+p1FeedHtml(f.t)+bpFeedHtml()+'<button type="button" data-action="pc-open" data-ticker="'+esc(f.coin)+'">Pattern history & learning</button><div class="cd-actions"><button type="button" data-action="trend-history">Signal history</button><button type="button" data-action="trend-export">Inspect / export '+esc(f.coin)+'</button></div><details class="cd-fold" data-cd-fold="watch"><summary>Detailed T1 / C1 observations</summary><div>'+trendPanelHtml(f.t,f.v)+'</div></details></div>';return '<details class="cd-fold" data-cd-fold="data"><summary>Data, observations & diagnostics<small>Provider · Signal history · Inspect / export</small></summary><div>'+p1FeedHtml(f.t)+bpFeedHtml()+'<button type="button" data-action="pc-open" data-ticker="'+esc(f.coin)+'">Pattern history & learning</button><div class="cd-actions"><button type="button" data-action="trend-history">Signal history</button><button type="button" data-action="trend-export">Inspect / export '+esc(f.coin)+'</button></div><details class="cd-fold" data-cd-fold="watch"><summary>Detailed T1 / C1 observations</summary><div>'+trendPanelHtml(f.t,f.v)+'</div></details></div></details>';}
-  function cdLearnHtml(){return pcCatalog()+'<h3>Your ticket is the starting point</h3><p>Entry is your intended Bid. BP1 proposes only stop and target. Review, then Apply both prices together. Nothing is sent to Revolut.</p>'+p1PlanTraining()+p1Training('cd-lights','Read the instruments','One blocking check still matters even when other checks pass.','Green means that named check passes; blue is context, grey is missing or unverified. A complete proposal is required for BUY, but it is not enough by itself. Missing hourly RSI remains non-blocking under the original engine.','Use Why? for blockers. Candle data explains whether the feed is ready.')+p1Training('cd-scale','Readable chart','Fit market prevents a far-away draft from flattening the chart.','Excluded ticket lines are listed. Include levels restores them without changing prices. Grey cone is illustrative, not a forecast.','Inspect the confirmed high/low dots and compare your draft with market evidence.');}
+  function cdLearnHtml(){return pcCatalog()+'<h3>Your ticket is the starting point</h3><p>Entry is your intended Bid. BP1 proposes only stop and target. Review, then Apply both prices together. Nothing is sent to Revolut.</p>'+p1PlanTraining()+p1Training('cd-lights','Read the instruments','One blocking check still matters even when other checks pass.','Green means that named check passes; blue is context, grey is missing or unverified. A complete proposal is required for BUY, but it is not enough by itself. Missing evidence waits — it never passes a gate.','Use Why? for blockers. Candle data explains whether the feed is ready.')+p1Training('cd-scale','Readable chart','Fit market prevents a far-away draft from flattening the chart.','Excluded ticket lines are listed. Include levels restores them without changing prices. Grey cone is illustrative, not a forecast.','Inspect the confirmed high/low dots and compare your draft with market evidence.');}
 
   function cdCueDetail(c){return '<div class="cd-cue-detail" tabindex="-1"><span class="cd-'+c.status+'">● '+cdStatusWord(c.status)+' · '+esc(c.group)+'</span><h3>'+esc(c.name)+'</h3><p>'+esc(c.value)+'</p><h4>Rule / role</h4><p>'+esc(c.rule)+'</p>'+(c.need?'<p class="cd-cue-need">'+esc(c.need)+'</p>':'')+(c.cap?'<p class="cd-cue-cap">'+esc(c.cap)+'</p>':'')+'<h4>Evidence and limitations</h4><p>'+esc(c.detail)+'</p><h4>Simply explained</h4><p>'+esc(c.simple)+'</p><p class="cd-small">Read-only inspection. No data request, ticket edit or trading-rule override.</p></div>';}
   function cdDeckFiltered(cues){return cues.filter(function(c){return cdFilter==='all'||(cdFilter==='attention'&&['block','wait','unknown'].indexOf(c.status)>=0)||(cdFilter==='pass'&&c.status==='pass');});}
@@ -12843,8 +12847,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("25 Dec 2026 — Indicators made true (v9)",
+          "<p class=\"update-when\">Latest. Verdicts will change — that is the point.</p>" +
+          "<p>Daily closes are now <b>real daily bars</b> with timestamps and daily highs (they were hourly points wearing a daily label). Daily and hourly RSI are both <b>true Wilder RSI(14)</b>, ATR is Wilder, volume uses one median definition, and Reach uses the last 16 <b>daily highs</b>. <b>Missing or stale evidence now waits</b> instead of passing: a fresh price alone never unlocks BUY. MACD needs 50 completed 4h bars before it claims a crossover. Expect some BUYs to become WAIT and some WAITs to change — the labels finally mean what they say.</p>", true) +
         manualSec("25 Dec 2026 — Green stack at the top (v8.11)",
-          "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
           "<p>Finished coins now <b>stack together at the top</b>: the coin <b>updating</b> first with its sweeping bar, then every coin finished in this run <b>newest first</b> with its green bar — one green block growing as the run goes, instead of green bars scattered down the list. Queued and untouched coins sit below, and when the run ends the list returns to its normal order.</p>", true) +
         manualSec("24 Dec 2026 — Every updated coin stays green (v8.10)",
           "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
@@ -15557,7 +15564,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         book.hourlyAts=ev.hourlyAts.slice(-168);
         if(Array.isArray(ev.closes)&&ev.closes.length>=14){
           var norm=normalizeCloses(ev.closes);
-          if(norm.length>=14)book.closes=norm;
+          if(norm.length>=14){book.closes=norm;m.dailyMeta=ev.dailyMeta||null;}
         }
         m.hourlyOhlc=Array.isArray(ev.hourlyOhlc)?ev.hourlyOhlc.slice(-168):[];
         m.hourTrendSupport=ev.hourTrendSupport||null;
@@ -16954,12 +16961,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         var closes = live && live.closes ? live.closes : (live && live.length ? live : []);
         if (closes.length) {
           var norm = normalizeCloses(closes);
-          if (norm.length >= 14) state.closes = norm;
-          else {
-            var padded = norm.slice();
-            while (padded.length < 16) padded.unshift(padded[0] || Number(state.market.price) || 0);
-            state.closes = padded.slice(-16);
-          }
+          if (norm.length >= 14) { state.closes = norm; state.market.dailyMeta = live.dailyMeta || null; }
         }
         state.market.atr14 = live && live.atrDataVersion === 2 ? Number(live.atr14) || 0 : 0;
         state.market.atrDataVersion = live && live.atrDataVersion === 2 ? 2 : 0;
@@ -17769,7 +17771,7 @@ function triageUnfoldHtml(r, o){
       o.rsi=gains===0&&losses===0?50:losses===0?100:100-100/(1+gains/losses);
       var bars=fourHour(p,a,now), n=bars.length;
       o.fourHourCount=n;
-      if(n>=35){
+      if(n>=50){
         var e12=ema(bars,12),e26=ema(bars,26),line=bars.slice(25).map(function(_,j){return e12[j+25]-e26[j+25];}),sig=ema(line,9);
         var j=line.length-1, ma20=mean(bars.slice(-20)), above=bars[n-1]>ma20, bullish=line[j]>sig[j];
         var pc=false,mc=false;
@@ -17781,7 +17783,7 @@ function triageUnfoldHtml(r, o){
         o.ma={above:above,bullish:bullish,ma20:ma20,macd:line[j],signal:sig[j],cross:pc&&mc,priceCross:pc,macdCross:mc};
       }
       var v=input.volumes||[], rows=input.ohlc||[], volumeReady=input.volumeTrusted&&v.length===p.length&&v.every(function(x){return typeof x==='number'&&isFinite(x)&&x>=0;});
-      if(volumeReady&&v.length>=21){var avg=mean(v.slice(-21,-1));if(avg>0)o.volume={ratio:v[v.length-1]/avg,average:avg,current:v[v.length-1]};}
+      if(volumeReady&&v.length>=21){var priorV=v.slice(-21,-1).slice().sort(function(x,y){return x-y;});var avg=(priorV[9]+priorV[10])/2;if(avg>0)o.volume={ratio:v[v.length-1]/avg,average:avg,current:v[v.length-1]};}
       var validRows=rows.length===p.length&&rows.every(function(r,i){return Array.isArray(r)&&r.length===5&&r[0]===a[i]&&r.slice(1).every(function(x){return typeof x==='number'&&isFinite(x)&&x>0;})&&r[2]>=Math.max(r[1],r[3],r[4])&&r[3]<=Math.min(r[1],r[2],r[4])&&Math.abs(r[4]-p[i])<=p[i]*1e-10;});
       if(volumeReady&&validRows){var positive=0,negative=0;for(i=p.length-14;i<p.length;i++){var tp=(rows[i][2]+rows[i][3]+rows[i][4])/3, prev=(rows[i-1][2]+rows[i-1][3]+rows[i-1][4])/3;if(tp>prev)positive+=tp*v[i];else if(tp<prev)negative+=tp*v[i];}if(positive+negative>0)o.mfi=negative===0?100:100-100/(1+positive/negative);}
       var daily=input.daily||[];
@@ -17803,7 +17805,7 @@ function triageUnfoldHtml(r, o){
       if(!o.ready)return '<div class="sbr-badges">'+badge(ticker,'Indicators · unavailable','muted')+'</div>';
       s+=badge(ticker,'RSI '+num(o.rsi,0)+' · 1h',o.rsi<=30?'green':o.rsi>=70?'red':'muted','rsi');
       if(o.ma){s+=badge(ticker,o.ma.cross?'CROSSOVER · 4h':(o.ma.priceCross?'⚡ ':'')+'MA'+(o.ma.above?'↑':'↓')+' MACD'+(o.ma.bullish?'↗':'↘')+' · 4h','purple','macd');}
-      else s+=badge(ticker,'MA/MACD · warming '+o.fourHourCount+'/35','muted','macd');
+      else s+=badge(ticker,'MA/MACD · warming '+o.fourHourCount+'/50','muted','macd');
       if(o.mfi!=null&&(o.mfi<30||o.mfi>70))s+=badge(ticker,'MFI '+num(o.mfi,0)+' · 1h',o.mfi<30?'green':'red','mfi');
       if(o.volume&&o.volume.ratio>=2)s+=badge(ticker,'VOL '+num(o.volume.ratio,1)+'× · 1h','cyan','volume');
       if(o.alignment)s+=badge(ticker,'MA '+o.alignment.up+'/'+o.alignment.available+' · daily'+(o.alignment.available<3?' (partial)':''),'purple','daily');
@@ -17819,7 +17821,7 @@ function triageUnfoldHtml(r, o){
       else {
         content+=line('Source',o.source)+line('Last hourly candle starts',o.at);
         if(kind==='rsi')content+=line('RSI · 1h / Wilder 14',num(o.rsi,1))+'<p>Existing display thresholds: green at 30 or below, red at 70 or above. Neutral readings stay muted. This is not entry approval.</p>';
-        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'Above':'Below')+line('MACD · 4h / 12,26,9',o.ma.bullish?'Above signal':'Below signal')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None')+'<p>Completed UTC-aligned 4h bars. Purple identifies the indicator family; arrows describe direction. Mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 35 completed UTC-aligned 4h bars');
+        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'Above':'Below')+line('MACD · 4h / 12,26,9',o.ma.bullish?'Above signal':'Below signal')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None')+'<p>Completed UTC-aligned 4h bars. Purple identifies the indicator family; arrows describe direction. Mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars');
         else if(kind==='mfi')content+=line('MFI · 1h / typical price × volume',o.mfi==null?'Unavailable · validated OHLC and volume required':num(o.mfi,1))+'<p>Existing badge thresholds: below 30 green; above 70 red. No missing values are substituted.</p>';
         else if(kind==='volume')content+=line('Volume / previous 20-hour mean',o.volume?num(o.volume.ratio,2)+'×':'Unavailable')+'<p>Cyan highlights the existing 2× or greater volume threshold. This is activity, not a buy signal.</p>';
         else if(kind==='daily'){

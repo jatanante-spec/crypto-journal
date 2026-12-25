@@ -26,8 +26,8 @@ check(fn.includes('Promise.allSettled([') && fn.includes('fetchHourlyPack(coinId
 check(fn.includes('if (settled[0].status === "rejected") throw settled[0].reason;'),
   'market failure still fails the peek (fallbacks preserved)');
 check((fn.match(/AbortSignal\.timeout\(8000\)/g) || []).length >= 3, 'fetchJson_ attempts bounded by 8s timeout');
-check(fn.includes('"&days=90"') && !fn.includes('"&days=365"'), 'daily closes request 90d not 365d');
-check(fn.includes('"closes90:"') && fn.includes('12 * 3600'), 'daily closes cached 12h');
+check(fn.includes('"&days=120"') && !fn.includes('"&days=90"'), 'v9: daily closes days=120 (daily granularity), not hourly days=90');
+check(fn.includes('"dailyPack2:"') && fn.includes('12 * 3600'), 'daily pack cached 12h');
 check(fn.includes('Coinbase overlay skipped on Scout peek'), 'Coinbase overlay skipped on Scout peeks, labelled');
 
 /* --- client: batch pass + fallback --- */
@@ -79,7 +79,7 @@ check(fastEtaText(2, [0, 5000]) === 'under a minute left at current pace', 'ETA 
 check(fastEtaText(10, [1000]) === '' && fastEtaText(0, [0, 1]) === '', 'ETA empty without pace data');
 
 /* --- version + What's new + wiring --- */
-check(runtime.includes("window.CJ_VERSION = 'v8.11 · 25 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v9 · 25 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
 check(app.includes('22 Dec 2026 — Fast prices first (v6)'), "What's new entry for v6");
 check(pkg.scripts.test.includes('test_fast_prices.mjs'), 'npm test runs fast-prices suite');
 

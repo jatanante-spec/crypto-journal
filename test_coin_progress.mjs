@@ -39,8 +39,8 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v8.11 · 25 Dec 2026'"),'version v8.6');
-check(app.includes('Green stack at the top (v8.11)')&&app.indexOf('Green stack at the top (v8.11)')<app.indexOf('Every updated coin stays green (v8.10)'),"What's new v8.11 newest");
+check(runtime.includes("window.CJ_VERSION = 'v9 · 25 Dec 2026'"),'version v8.6');
+check(app.includes('Indicators made true (v9)')&&app.indexOf('Indicators made true (v9)')<app.indexOf('Green stack at the top (v8.11)'),"What's new v9 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
@@ -203,7 +203,7 @@ check(app.includes("text='✓ Just updated'"),'just updated label');
 check(app.includes("'○ Queued'")&&app.includes('○ Price fresh · evidence queued'),'queued text marker kept');
 check(!app.includes('is-queued')&&!styles.includes('is-queued'),'grey queued bar gone from app and CSS');
 check(layer.includes('is-done')&&layer.includes('var(--green)'),'green done bar token style');
-/* v8.11 green stack at top. Screenshot state 2026-12-25 05:42:
+/* v9 green stack at top. Screenshot state 2026-12-25 05:42:
    Evidence DOGE 7/26, ADA/ALGO/ARB done green but scattered below SOL
    not refreshing; BONK updating top, BNB just updated second. Finished
    coins must stack newest-first under updating, rest below. */
@@ -224,7 +224,7 @@ check(tickers(scoutPinUpdatingFirst(stackList,'ETH',scoutDoneStackTickers()))===
 /* provider pause: next coin top, stack intact underneath */
 activeT='';nextT='SOL';triageJob.items.ETH='queued';scoutPeekInflight={};
 check(scoutTopTicker()==='SOL'&&scoutDoneStackTickers().join(',')==='DOGE,ARB,ADA','provider pause: next top, green stack kept');
-/* restored pre-v8.11 job: stack rebuilt from verifiedAt, last done first */
+/* restored pre-v9 job: stack rebuilt from verifiedAt, last done first */
 activeT='DOGE';triageJob={items:{DOGE:'active',ADA:'done',ALGO:'done',ARB:'done'},lastDoneTicker:'ARB',verifiedAt:{ADA:'2026-12-25T05:41:00Z',ALGO:'2026-12-25T05:41:30Z',ARB:'2026-12-25T05:41:20Z'}};scoutPeekInflight={DOGE:true};
 check(scoutDoneStackTickers().join(',')==='ARB,ALGO,ADA','restored job: stack rebuilt, last done heads it');
 /* failed/cancelled never join the stack; run end clears pinning */
