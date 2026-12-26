@@ -192,7 +192,7 @@ check(runtime.includes('border-radius:24px') && runtime.includes('border-radius:
   'sign-in soft shapes kept');
 
 /* ---------- version + What's new ---------- */
-check(runtime.includes("window.CJ_VERSION = 'v9.5 · 26 Dec 2026'"), 'version v8');
+check(runtime.includes("window.CJ_VERSION = 'v9.6 · 26 Dec 2026'"), 'version v8');
 check(app.includes('One unified look (v8)'), "What's new v8");
 check(app.indexOf('Slim header (v8.1)') < app.indexOf('One unified look (v8)'),
   "What's new newest first");
