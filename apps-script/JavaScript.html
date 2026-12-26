@@ -12808,8 +12808,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Green stack holds together (v9.4)",
+          "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p>Coins that finished in an <b>earlier session</b> kept their green bar but stayed scattered down the list when you reopened the app mid-scan. Now <b>every green coin stacks together</b> directly under the coin scanning, newest first, until the scan finishes — then normal order returns.</p>", true) +
         manualSec("26 Dec 2026 — Honesty cleanup (v9.3)",
-          "<p class=\"update-when\">Latest. Labels made true — verdict gates and sizing unchanged.</p>" +
+          "<p class=\"update-when\">Previous pass. Labels made true — verdict gates and sizing unchanged.</p>" +
           "<p>Scout's trend badge now reads <b>each coin's own daily closes</b>, not the open coin's, and a cached Scout verdict can no longer outlive its freshness, session or closes. The <b>past-BUY / turn / deep-dip odds</b> now say they are an <b>in-sample table with no stop and no fees</b> wherever they appear. Dead weekly-bias and MFE/MAE panels are gone (nothing was ever fetched to fill them, and synced leftovers could invent a Monday range), the grey cone no longer claims to lean, refresh copy says <b>one coin at a time</b> because that is what the queue does, and Refresh-this-coin during a run now tells you instead of doing nothing silently. The backdrop EMA shows its <b>real currency</b> (Coinbase USD when that is the pair), sample closes/changes are labelled or withheld instead of rendering as a tape, the DIP tag needs fresh evidence, and about 600 lines of shadowed duplicate Scout code plus the unreachable watchlist sheet are deleted.</p>", true) +
         manualSec("25 Dec 2026 — Stop data loss (v9.2)",
           "<p class=\"update-when\">Previous pass. Safety fixes — verdict gates and sizing unchanged.</p>" +
@@ -15154,6 +15157,19 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         items[t]=['active','queued','retrying'].indexOf(st)>=0?'interrupted':st;
       });
       triageJob=Object.assign({},x.job,{items:items});
+      /* GREEN-STACK-2 (v9.4): a restored job may carry done coins that
+         finished in an earlier session and were never recorded in this
+         session's doneOrder (screenshot 2026-12-26: BNB/DOGE green but
+         scattered). Self-heal the persisted order so every done coin is
+         in it: unlisted done coins first (oldest verified first), then
+         the recorded order — so the stack pins exactly the green set. */
+      (function(){
+        var listed=(Array.isArray(triageJob.doneOrder)?triageJob.doneOrder:[]).map(function(t){return String(t||'').toUpperCase();})
+          .filter(function(t,i,a){return t&&items[t]==='done'&&a.indexOf(t)===i;});
+        var unlisted=Object.keys(items).filter(function(t){return items[t]==='done'&&listed.indexOf(t)<0;})
+          .sort(function(a,b){return String((triageJob.verifiedAt||{})[a]||'').localeCompare(String((triageJob.verifiedAt||{})[b]||''));});
+        triageJob.doneOrder=unlisted.concat(listed);
+      })();
       scoutPeekQueue=[]; /* FAST-PRICES-1: rebuilt from job items on resume; stale raw queue dropped so counts add up */
       // Old explicit cancellations remain cancellations; they are never auto-resumed.
       if(triageJob.stopped==null)triageJob.stopped=Object.keys(items).some(function(t){return items[t]==='cancelled';});
@@ -15297,7 +15313,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(st==='active'||st==='queued'||st==='retrying'||scoutPeekInflight[t])return t;
     return '';
   }
-  /* COIN-PROGRESS-6 (v8.9) + COIN-PROGRESS-8 (v8.11) · green stack at
+  /* COIN-PROGRESS-6 (v8.9) + COIN-PROGRESS-8 (v8.11) + GREEN-STACK-2 (v9.4) · green stack at
      the top: updating coin first, then every coin finished in this run
      newest-first (just-updated second, earlier finishers under it), one
      green block growing at the top instead of green bars scattered
@@ -15306,24 +15322,31 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
      text only — no grey bar. */
   function scoutDoneStackTickers(){
     if(!scoutJobRunning()||!triageJob)return [];
-    var order=Array.isArray(triageJob.doneOrder)?triageJob.doneOrder.slice():[];
-    if(!order.length){
-      /* Job restored from before v8.11: rebuild finish order from the
-         verified timestamps, last-done first. */
-      order=Object.keys(triageJob.items||{}).filter(function(t){return triageJob.items[t]==='done';})
-        .sort(function(a,b){return String((triageJob.verifiedAt||{})[a]||'').localeCompare(String((triageJob.verifiedAt||{})[b]||''));});
-      if(triageJob.lastDoneTicker&&order.indexOf(triageJob.lastDoneTicker)>=0){
-        order=order.filter(function(t){return t!==triageJob.lastDoneTicker;});order.push(triageJob.lastDoneTicker);
-      }
+    /* GREEN-STACK-2 (v9.4): pin exactly the green-bar set — every coin
+       whose item is 'done', whenever it finished. Coins recorded in
+       doneOrder stack newest-first; done coins missing from a partial
+       doneOrder (finished in an earlier session, job restored on
+       reopen — screenshot 2026-12-26, BNB/DOGE green but scattered)
+       join underneath, newest verified first, instead of staying in
+       their normal places. */
+    var items=triageJob.items||{};
+    var listed=(Array.isArray(triageJob.doneOrder)?triageJob.doneOrder:[]).slice().reverse();
+    var unlisted=Object.keys(items).filter(function(t){return items[t]==='done'&&listed.indexOf(t)<0;})
+      .sort(function(a,b){return String((triageJob.verifiedAt||{})[b]||'').localeCompare(String((triageJob.verifiedAt||{})[a]||''));});
+    if(!listed.length&&triageJob.lastDoneTicker&&unlisted.indexOf(triageJob.lastDoneTicker)>=0){
+      /* Restored pre-v8.11 job with no recorded order: last-done heads. */
+      unlisted=unlisted.filter(function(t){return t!==triageJob.lastDoneTicker;});
+      unlisted.unshift(triageJob.lastDoneTicker);
     }
     var top=scoutTopTicker(),active=scoutActiveTicker(),seen={},out=[];
-    order.reverse().forEach(function(x){
+    listed.concat(unlisted).forEach(function(x){
       var t=String(x||'').toUpperCase();
-      if(!t||seen[t]||triageJob.items[t]!=='done'||t===top||t===active||scoutPeekInflight[t])return;
+      if(!t||seen[t]||items[t]!=='done'||t===top||t===active||scoutPeekInflight[t])return;
       seen[t]=1;out.push(t);
     });
     return out;
   }
+
   function scoutLastDoneTicker(){
     var stack=scoutDoneStackTickers();
     return stack.length?stack[0]:'';

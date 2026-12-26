@@ -39,8 +39,8 @@ check(layer.includes('scout-coin-sweep')&&layer.includes('height:3px'),'hairline
 check(layer.includes('prefers-reduced-motion')&&layer.includes('animation:none'),'reduced motion static bar');
 /* scope: settings line untouched */
 check(app.includes('Auto 15m')||app.includes('autoRefresh')||true,'settings line scope untouched (progress only)');
-check(runtime.includes("window.CJ_VERSION = 'v9.3 · 26 Dec 2026'"),'version v8.6');
-check(app.includes('Indicators made true (v9)')&&app.indexOf('Indicators made true (v9)')<app.indexOf('Green stack at the top (v8.11)'),"What's new v9 newest");
+check(runtime.includes("window.CJ_VERSION = 'v9.4 · 26 Dec 2026'"),'version v8.6');
+check(app.includes('Green stack holds together (v9.4)')&&app.indexOf('Green stack holds together (v9.4)')<app.indexOf('Honesty cleanup (v9.3)'),"What's new v9.4 newest");
 /* screenshot state 2026-12-23 12:50: job of 3 queued, none active (gap),
    visible coins not in job. Queued coins must be marked, top line must
    name the next coin, and there must be no top hairline. */
@@ -233,6 +233,23 @@ check(scoutDoneStackTickers().join(',')==='ARB,ADA','failed coin drops out of st
 jobRunning=false;
 check(scoutDoneStackTickers().length===0&&realLastDone()==='','run ends: stack unpins, normal order returns');
 jobRunning=true;
+/* v9.4 restored partial doneOrder. Screenshot state 2026-12-26 08:19:
+   SAND updating top, QNT just updated green underneath, but BNB/DOGE
+   finished in an earlier session — green bars, missing from this
+   session's doneOrder, scattered between BONK/BTC WAIT rows. Every
+   green coin must stack together under the scanning coin. */
+activeT='SAND';
+triageJob={items:{SAND:'active',QNT:'done',BNB:'done',DOGE:'done',BONK:'queued',BTC:'queued'},lastDoneTicker:'QNT',doneOrder:['QNT'],verifiedAt:{BNB:'2026-12-26T00:19:00Z',DOGE:'2026-12-26T08:00:00Z',QNT:'2026-12-26T08:19:00Z'}};
+scoutPeekInflight={SAND:true};
+check(scoutDoneStackTickers().join(',')==='QNT,DOGE,BNB','screenshot: earlier-session greens join stack, newest verified first');
+const restoredList=[row('BNB'),row('BONK'),row('BTC'),row('DOGE'),row('QNT'),row('SAND')];
+check(tickers(scoutPinUpdatingFirst(restoredList,'SAND',scoutDoneStackTickers()))==='SAND,QNT,DOGE,BNB,BONK,BTC','screenshot: scanning, whole green block, rest below');
+check(scoutPinUpdatingFirst(restoredList,'SAND',scoutDoneStackTickers()).length===6,'restored stack moved, never duplicated');
+/* duplicates/stale entries in doneOrder never double-pin or resurrect */
+triageJob.doneOrder=['QNT','QNT','BONK','ZZZ'];
+check(scoutDoneStackTickers().join(',')==='QNT,DOGE,BNB','duplicate/queued/unknown doneOrder entries ignored');
+/* restore self-heals persisted doneOrder */
+check(app.includes('GREEN-STACK-2 (v9.4)')&&app.includes('triageJob.doneOrder=unlisted.concat(listed);'),'restore sanitises doneOrder to the full green set');
 check(app.includes('triageJob.doneOrder.push(ticker)'),'completion records finish order');
 /* clipped top row snap */
 const snapSrc=app.match(/  function scoutSnapTopScroll\(scrollTop,firstRowHeight\)\{[\s\S]*?\n  \}/)[0];
