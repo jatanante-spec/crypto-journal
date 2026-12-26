@@ -26,6 +26,6 @@ check(css.includes('.sbr-soft-green-text')&&css.includes('.sbr-soft-red-text'),'
 check(css.includes('button.sbr-chip{font-weight:650'),'bolder chips');
 check(css.includes('sbr-chip.sbr-green{background:rgba(61,220,151,.10)'),'tinted chip bg');
 check(app.includes('Colour every part (v9.9)'),'Updates entry');
-check(runtime.includes("window.CJ_VERSION = 'v9.9 · 26 Dec 2026'"),'version v9.9');
+check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"),'version v9.9');
 check(pkg.scripts.test.includes('test_colour_every_part.mjs'),'suite wired');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

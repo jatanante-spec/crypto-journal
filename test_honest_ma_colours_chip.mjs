@@ -30,6 +30,6 @@ check(app.includes("'▲ Above'")&&app.includes("'▼ Below'")&&css.includes('.s
 check(app.includes('function scoutDoneChipHtml()')&&app.includes('jump to stack ↑')&&app.includes('scoutDoneChipHtml()'),'done chip rendered');
 check(app.includes("data-action=\"srp-jump\"")&&css.includes('.scout-done-chip{position:fixed'),'chip floating, tap jumps (existing srp-jump)');
 check(app.includes("' current skipped'")&&app.includes("' failed'"),'skipped/failed labelled');
-check(runtime.includes('v9.9'),'version v9.7');
+check(runtime.includes('v9.10'),'version v9.7');
 check(pkg.scripts.test.includes('test_honest_ma_colours_chip.mjs'),'suite wired into npm test');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);
