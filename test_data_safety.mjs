@@ -150,10 +150,11 @@ check(adapter.includes("skipped: 'stale'"), 'adapter stale guard mirrors runtime
 check(app.includes('localRowsNeedPush'), 'merge re-pushes local rows remote lacked');
 
 /* --- version + what's new --- */
-check(runtime.includes("window.CJ_VERSION = 'v9.2 · 25 Dec 2026'"), 'version v9.2');
-check(app.includes('Stop data loss (v9.2)') &&
+check(runtime.includes("window.CJ_VERSION = 'v9.3 · 26 Dec 2026'"), 'version v9.3');
+check(app.includes('Honesty cleanup (v9.3)') &&
+  app.indexOf('Honesty cleanup (v9.3)') < app.indexOf('Stop data loss (v9.2)') &&
   app.indexOf('Stop data loss (v9.2)') < app.indexOf('Money safety (v9.1)'),
-  "What's new v9.2 newest");
+  "What's new v9.3 newest");
 check(pkg.scripts.test.includes('test_data_safety.mjs'), 'npm test runs data-safety suite');
 
 console.log(`\n${pass} passed, ${fail} failed`);

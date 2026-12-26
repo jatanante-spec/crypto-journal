@@ -912,11 +912,14 @@ function cpEma_(values, n) {
   return out;
 }
 /** Close vs a 20-period EMA and that EMA three periods earlier. The app decides what it means. */
-function cpTrend_(bars, source) {
+function cpTrend_(bars, source, product) {
   if (!bars || bars.length < 24) throw new Error("Too few candles for a trend");
   const closes = bars.map(function (b) { return b.c; }), e = cpEma_(closes, 20);
+  /* HONESTY-1: the EMA is in the pair's currency (often USD, not GBP);
+     carry it explicitly so the app never labels it £ by default. */
+  const currency = product && product.indexOf("-") > 0 ? product.split("-")[1].toUpperCase() : null;
   return { close: closes[closes.length - 1], ema: e[e.length - 1], emaPrev: e[e.length - 4],
-    at: new Date(bars[bars.length - 1].t).toISOString(), n: bars.length, source: source };
+    at: new Date(bars[bars.length - 1].t).toISOString(), n: bars.length, source: source, currency: currency };
 }
 /** Complete UTC 4-hour candles from four consecutive completed hours. */
 function cpFourHour_(bars) {
@@ -986,10 +989,10 @@ async function cpClimateCtx_(coinId, vs, ticker) {
       try { ctx.volatility = cpVolatility_(r[0].value); } catch (e) { ctx.errors.push("Volatility: " + cpMsg_(e)); }
     } else ctx.errors.push("Volatility: " + why(r[0]));
     const bd = { coin: null, h4: null, btc: null };
-    if (r[1].status === "fulfilled") { try { bd.coin = cpTrend_(r[1].value.bars, "Coinbase " + r[1].value.product + " daily"); } catch (e) { ctx.errors.push("Backdrop daily: " + cpMsg_(e)); } }
+    if (r[1].status === "fulfilled") { try { bd.coin = cpTrend_(r[1].value.bars, "Coinbase " + r[1].value.product + " daily", r[1].value.product); } catch (e) { ctx.errors.push("Backdrop daily: " + cpMsg_(e)); } }
     else ctx.errors.push("Backdrop daily: " + why(r[1]));
-    if (r[0].status === "fulfilled") { try { bd.h4 = cpTrend_(cpFourHour_(r[0].value.bars), "Coinbase " + r[0].value.product + " 4-hour"); } catch (e) { ctx.errors.push("Backdrop 4-hour: " + cpMsg_(e)); } }
-    if (r[2].status === "fulfilled" && r[2].value) { try { bd.btc = cpTrend_(r[2].value.bars, "Coinbase " + r[2].value.product + " daily"); } catch (e) { ctx.errors.push("Backdrop BTC: " + cpMsg_(e)); } }
+    if (r[0].status === "fulfilled") { try { bd.h4 = cpTrend_(cpFourHour_(r[0].value.bars), "Coinbase " + r[0].value.product + " 4-hour", r[0].value.product); } catch (e) { ctx.errors.push("Backdrop 4-hour: " + cpMsg_(e)); } }
+    if (r[2].status === "fulfilled" && r[2].value) { try { bd.btc = cpTrend_(r[2].value.bars, "Coinbase " + r[2].value.product + " daily", r[2].value.product); } catch (e) { ctx.errors.push("Backdrop BTC: " + cpMsg_(e)); } }
     else if (r[2].status === "rejected") ctx.errors.push("Backdrop BTC: " + why(r[2]));
     if (bd.coin || bd.h4 || bd.btc) ctx.backdrop = bd;
     if (r[3].status === "fulfilled") ctx.positioning = r[3].value;

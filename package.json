@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node test_runtime_offline.mjs && node test_hard_lock.mjs && node test_trust_clarity.mjs && node test_polish.mjs && node test_insight.mjs && node test_soft_modern.mjs && node test_fast_prices.mjs && node test_server_cache.mjs && node test_scout_one_line.mjs && node test_unify.mjs && node test_slim_header.mjs && node test_visible_refresh.mjs && node test_clean_build.mjs && node test_coin_progress.mjs && node test_true_indicators.mjs && node test_money_safety.mjs && node test_data_safety.mjs"
+    "test": "node test_runtime_offline.mjs && node test_hard_lock.mjs && node test_trust_clarity.mjs && node test_polish.mjs && node test_insight.mjs && node test_soft_modern.mjs && node test_fast_prices.mjs && node test_server_cache.mjs && node test_scout_one_line.mjs && node test_unify.mjs && node test_slim_header.mjs && node test_visible_refresh.mjs && node test_clean_build.mjs && node test_coin_progress.mjs && node test_true_indicators.mjs && node test_money_safety.mjs && node test_data_safety.mjs && node test_honesty_cleanup.mjs"
   },
   "keywords": [],
   "author": "",
