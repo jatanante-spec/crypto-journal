@@ -100,8 +100,8 @@ const count = (re) => (app.match(re) || []).length;
 }
 
 /* ---- 3. Weekly bias / MFE-MAE / horizons bias removed ---- */
-check(app.includes('BIAS UNAVAILABLE') && app.includes("var weeklySummary = 'Bias unavailable';"),
-  'weekly bias honestly unavailable');
+check(!app.slice(app.indexOf('function renderMarket(){'),app.indexOf('function renderTrend() {')).includes('weeklyStructureHtml()'),
+  'weekly panel removed from Market (v10)');
 check(!app.includes('prevWeekHigh') || app.includes('prevWeek fields'),
   'no prevWeek level reads remain');
 check(!app.includes('price * 1.02') && !app.includes('price * 0.98') &&
@@ -218,7 +218,7 @@ check(!app.includes('sampleBook(pair).closes.slice()'),
 }
 
 /* ---- 10. Version + wiring ---- */
-check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"), 'version v9.3');
+check(runtime.includes("window.CJ_VERSION = 'v10 · 26 Dec 2026'"), 'version v9.3');
 check(app.includes('Honesty cleanup (v9.3)') &&
       app.indexOf('Honesty cleanup (v9.3)') < app.indexOf('Stop data loss (v9.2)'),
   "What's new v9.3 newest");
