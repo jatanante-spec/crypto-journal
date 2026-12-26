@@ -112,7 +112,7 @@ check(winner(strip,'background').value==='transparent','cascade: nav no box back
 check(winner(strip,'border-radius').value==='0','cascade: nav no box radius');
 check(winner(strip,'border-bottom').value==='1px solid var(--line)','cascade: nav hairline token');
 const tab=el('button',['cmd-btn'],{ancestors:[{tag:'div',classes:['cmd-strip']}]});
-check(winner(tab,'min-height').value==='44px','cascade: tab 44px target');
+check(winner(tab,'min-height').value==='34px','cascade: tab squeezed 34px (v9.11)');
 check(winner(tab,'background').value==='transparent','cascade: tab plain text');
 check(winner(tab,'color').value==='var(--muted)','cascade: inactive tab muted token');
 const on=el('button',['cmd-btn','on'],{ancestors:[{tag:'div',classes:['cmd-strip']}]});
@@ -123,8 +123,8 @@ check(winner(badge,'background').value==='transparent','cascade: count superscri
 check(winner(badge,'vertical-align').value==='super','cascade: count superscript');
 const bar=el('div',['budget-bar','OPEN']);
 check(winner(bar,'background').value==='transparent','cascade: money line transparent');
-check(winner(bar,'font-size').value==='13.4px','cascade: money line 13.4px (v9.5 text +12%)');
-check(winner(bar,'min-height').value==='44px','cascade: money line target height');
+check(winner(bar,'font-size').value==='11px','cascade: money micro-line 11px (v9.11)');
+check(winner(bar,'min-height').value==='0','cascade: money micro-line squeezed height (v9.11)');
 const strong=el('strong',[],{ancestors:[{tag:'div',classes:['budget-bar','STOP']}]});
 check(winner(strong,'color').value==='var(--red)','cascade: STOP day-left red token');
 const tight=el('strong',[],{ancestors:[{tag:'div',classes:['budget-bar','TIGHT']}]});
@@ -133,7 +133,7 @@ const chip=el('span',['ticket-chip','down'],{ancestors:[{tag:'div',classes:['bud
 check(winner(chip,'color').value==='var(--red)','cascade: negative ticket red token');
 check(winner(chip,'background').value==='transparent','cascade: ticket no pill');
 const train=el('button',['train-mini'],{ancestors:[{tag:'div',classes:['budget-bar']}]});
-check(winner(train,'min-height').value==='44px','cascade: Train 44px target');
+check(winner(train,'min-height').value==='0','cascade: Train micro target (v9.11)');
 const budget={tag:'div',id:'budget',classes:[],ancestors:[body]};
 check(winner(budget,'display').value==='none','cascade: old budget strip hidden');
 
@@ -141,7 +141,7 @@ const layer=styles.slice(styles.indexOf('/* SLIM-HEADER-1'));
 check(layer.length>0 && styles.indexOf('SLIM-HEADER-1')>styles.indexOf('UNIFY-8'),'slim layer last');
 check(!/#[0-9a-fA-F]{3,8}\b/.test(layer.replace(/\/\*[\s\S]*?\*\//g,'')),'slim layer no hex colours');
 check(app.includes("tab('scout','SCOUT',alBadgeHtml())"),'nav tabs rendered');
-check(app.indexOf("tab('settings','MORE')")<app.indexOf('budgetBar(computeSession'),'nav before money line');
+check(app.indexOf('budgetBar(computeSession')<app.indexOf("tab('settings','MORE')"),'money line at very top before tabs (v9.11)');
 check(app.includes('aria-current="page"'),'aria-current on active tab');
 check(app.includes('id="cj-account-slot"'),'account slot in More');
 check(app.includes('budget.innerHTML = ""'),'old budget strip emptied');
@@ -149,7 +149,7 @@ check(!app.includes('budget-track'),'budget track removed');
 check(runtime.includes("getElementById('cj-account-slot')"),'runtime mounts account in More');
 check(runtime.includes('cj-account-signout') && runtime.includes('signOut()'),'sign out preserved');
 check(!runtime.includes('cj-account-avatar') && !runtime.includes('>CT<'),'CT circle gone');
-check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"),'version v8.1');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"),'version v8.1');
 check(app.includes('Slim header (v8.1)'),"What's new v8.1");
 check(pkg.scripts.test.includes('test_slim_header.mjs'),'suite wired into npm test');
 console.log(`\n${pass} passed, ${fail} failed`);

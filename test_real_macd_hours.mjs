@@ -26,5 +26,5 @@ check(app.includes("'MA/MACD · warming '+o.fourHourCount+'/50','amber'"),'warmi
 check(css.includes('button.sbr-chip.sbr-amber'),'amber chip CSS');
 check(app.includes('200 clean consecutive hours'),'modal honest bars-needed wording');
 check(app.includes('Real MACD hours (v9.10)'),'Updates entry');
-check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"),'version v9.10');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"),'version v9.10');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

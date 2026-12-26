@@ -99,7 +99,7 @@ check(app.includes('var nextTicker=scoutPeekQueue.shift();')&&app.includes('try{
 check(app.includes('pair/book setup threw before inflight was'),'start setup throw recorded, queue continues');
 
 /* version + What's new */
-check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"),'version v9.6');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"),'version v9.6');
 check(app.indexOf('Queue watchdog (v9.6)')>0&&
   app.indexOf('Queue watchdog (v9.6)')<app.indexOf('Bigger text, same boxes (v9.5)'),
   "What's new v9.6 newest");
