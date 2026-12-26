@@ -66,10 +66,10 @@ check(runtime.includes('font-size:24.6px'),'sign-in title 22 -> 24.6');
 check(runtime.includes('.cj-small{font-size:14px'),'sign-in small 12.5 -> 14');
 
 /* version + What's new */
-check(runtime.includes("window.CJ_VERSION = 'v9.5 · 26 Dec 2026'"),'version v9.5');
+check(runtime.includes("window.CJ_VERSION = 'v9.6 · 26 Dec 2026'"),'version v9.5');
 check(app.includes('Bigger text, same boxes (v9.5)')&&
-  app.indexOf('Bigger text, same boxes (v9.5)')<app.indexOf('Green stack holds together (v9.4)'),
-  "What's new v9.5 newest");
+  app.indexOf('Queue watchdog (v9.6)')<app.indexOf('Bigger text, same boxes (v9.5)'),
+  "What's new v9.6 newest, v9.5 kept");
 check(pkg.scripts.test.includes('test_text_size.mjs'),'npm test runs text-size suite');
 
 console.log('\n'+pass+' passed, '+fail+' failed');

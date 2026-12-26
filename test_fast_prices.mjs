@@ -75,14 +75,14 @@ check(app.includes('scoutPeekQueue=[]; /* FAST-PRICES-1'), 'restored raw queue d
 check(app.includes('if(scoutPeekQueue.indexOf(t)<0)scoutPeekQueue.push(t)'), 'queue pushes deduped');
 check(app.includes('if(c.total&&c.done===c.total)smartRequestGap=1500'), 'clean run resets grown request gap');
 
-const etaSrc = app.match(/function fastEtaText\(remaining,times\)\{[\s\S]*?\n  \}/)[0];
+const etaSrc = app.match(/function fastEtaText\(remaining,times,now\)\{[\s\S]*?\n  \}/)[0];
 const fastEtaText = eval('(' + etaSrc.replace('function fastEtaText', 'function') + ')');
 check(fastEtaText(40, [0, 30000]) === '~20 min left at current pace', 'ETA from recent pace (40 left @30s = ~20 min)');
 check(fastEtaText(2, [0, 5000]) === 'under a minute left at current pace', 'ETA under a minute wording');
 check(fastEtaText(10, [1000]) === '' && fastEtaText(0, [0, 1]) === '', 'ETA empty without pace data');
 
 /* --- version + What's new + wiring --- */
-check(runtime.includes("window.CJ_VERSION = 'v9.5 · 26 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v9.6 · 26 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
 check(app.includes('22 Dec 2026 — Fast prices first (v6)'), "What's new entry for v6");
 check(pkg.scripts.test.includes('test_fast_prices.mjs'), 'npm test runs fast-prices suite');
 

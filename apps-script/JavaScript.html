@@ -724,9 +724,15 @@
     clearTimeout(smartQueueTimer);
     if(!scoutPeekCount()&&scoutPeekQueue.length){
       var wait=Math.max(0,smartNextRequest-Date.now());
-      if(wait){smartQueueTimer=setTimeout(drainScoutPeekQueue,wait);syncWatchlistUi();return;}
-      smartNextRequest=Date.now()+smartRequestGap;
-      startScoutPeek(scoutPeekQueue.shift());
+      if(wait){smartLastDrainAt=Date.now();smartQueueTimer=setTimeout(drainScoutPeekQueue,wait);syncWatchlistUi();return;}
+      smartNextRequest=Date.now()+smartRequestGap;smartLastDrainAt=Date.now();
+      /* QUEUE-WATCHDOG-1 (v9.6): a throw starting one coin must not lose
+         it from the array and stop the chain with the rest queued. */
+      var nextTicker=scoutPeekQueue.shift();
+      try{startScoutPeek(nextTicker);}catch(e){
+        if(triageJob&&Object.prototype.hasOwnProperty.call(triageJob.items,nextTicker))triageJobOutcome(nextTicker,false,e&&e.message?e.message:String(e));
+        drainScoutPeekQueue();
+      }
     }
     syncWatchlistUi();
   }
@@ -742,11 +748,21 @@
       drainScoutPeekQueue();
       return;
     }
-    var pair = pairByTicker(want);
-    ensureCoinBook(want);
-    scoutPeekStarted[want]={startedAt:new Date().toISOString(),beforeFetchedAt:state.books[pair.ticker].market.lastFetchedAt||'',beforeStatus:state.books[pair.ticker].market.scoutPeekStatus||''};
-    state.books[pair.ticker].market.scoutPeekStatus='pending';
-    state.books[pair.ticker].market.scoutPeekStatusAt=new Date().toISOString();
+    var pair;
+    try{
+      pair = pairByTicker(want);
+      ensureCoinBook(want);
+      scoutPeekStarted[want]={startedAt:new Date().toISOString(),beforeFetchedAt:state.books[pair.ticker].market.lastFetchedAt||'',beforeStatus:state.books[pair.ticker].market.scoutPeekStatus||''};
+      state.books[pair.ticker].market.scoutPeekStatus='pending';
+      state.books[pair.ticker].market.scoutPeekStatusAt=new Date().toISOString();
+    }catch(e){
+      /* QUEUE-WATCHDOG-1 (v9.6): pair/book setup threw before inflight was
+         marked — record the failure and keep draining the rest. */
+      delete scoutPeekStarted[want];
+      triageJobOutcome(want,false,e&&e.message?e.message:String(e));
+      drainScoutPeekQueue();
+      return;
+    }
     scoutPeekInflight[want] = true;
     if(triageJob&&Object.prototype.hasOwnProperty.call(triageJob.items,want))triageJob.items[want]='active';
     scoutSelected = want;
@@ -12808,8 +12824,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Queue watchdog (v9.6)",
+          "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p>The evidence queue could <b>stop partway</b> — 0 active with coins still queued — if a restart signal was lost when the phone locked or the app was backgrounded, and nothing ever kicked it again. A <b>watchdog</b> now checks every few seconds and restarts a stalled queue by itself, rebuilding the waiting list if it fell out of step. If it ever does stall, the panel says <b>Stalled</b> with a <b>Resume now</b> button instead of promising \u201c~1 min left\u201d forever. <b>Stop queue</b> still means stop — the watchdog never undoes it.</p>", true) +
         manualSec("26 Dec 2026 — Bigger text, same boxes (v9.5)",
-          "<p class=\"update-when\">Latest. Readability only — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Readability only — no gate, sizing or journal rule changed.</p>" +
           "<p>Your <b>A · Subtle</b> pick: readable text is about <b>12% bigger</b> — coin names, prices, reasons, badges, status lines, tabs, buttons and headings — while every <b>coin box, border, padding and progress bar stays exactly as it was</b>. Scout was the demo screen, but the same bigger text applies across <b>Sizer, Journal, Market, More and sign-in</b> so no tab is left small. Rows may sit a little taller from the larger words alone; nothing else moved.</p>", true) +
         manualSec("26 Dec 2026 — Green stack holds together (v9.4)",
           "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
@@ -15133,7 +15152,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   var triageJob=null,triagePaused=false,triagePauseUntil=0,triagePauseTimer=null;
   /* SMART-REFRESH-1 · account-scoped metadata only, no background-completion promise. */
   var smartQueueTimer=null,smartNextRequest=0,smartRequestGap=1500,smartLoadedOwner='',smartSavedAvailable=false;
-  var smartAccountReady=false,smartReconcileTimer=null,smartReturnMessage='';
+  var smartAccountReady=false,smartReconcileTimer=null,smartReturnMessage='',smartLastDrainAt=0;
   function smartQueueKey(){
     var owner=window.CJ_BACKEND==='supabase'?localStorage.getItem('crypto-journal-dev-active-user-v1'): 'local-app';
     return owner?'cj-smart-refresh-v1:'+owner:'';
@@ -15185,16 +15204,20 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       smartQueueSave();
     }catch(e){}
   }
-  function smartScheduleReconcile(){
+  function smartScheduleReconcile(delay){
     clearTimeout(smartReconcileTimer);
     smartReconcileTimer=setTimeout(function(){
       smartReconcileTimer=null;
-      if(document.hidden||!canCloud()||(window.CJ_BACKEND==='supabase'&&!smartAccountReady))return;
+      /* QUEUE-WATCHDOG-1 (v9.6): hidden / cloud / account not ready used
+         to drop the reconcile entirely — a lost kick nothing re-sent
+         (screenshot 2026-12-26: 0 active, 19 queued, ATOM next forever).
+         Reschedule instead; visibility/pageshow still kick sooner. */
+      if(document.hidden||!canCloud()||(window.CJ_BACKEND==='supabase'&&!smartAccountReady)){smartScheduleReconcile(5000);return;}
       smartQueueLoad();
       if(busy||pullInFlight){smartScheduleReconcile();return;}
       if(triageJob&&!triageJob.stopped&&state.settings.smartRefreshAutoResume!==false&&Object.keys(triageJob.items).some(function(t){return triageJob.items[t]==='interrupted';}))smartQueueResume(true);
       else drainScoutPeekQueue();
-    },250);
+    },delay==null?250:delay);
   }
   function smartQueueResume(automatic){
     if(!canCloud()||busy||document.hidden||scoutPeekCount()||scoutPeekQueue.length||!triageJob||triageJob.owner!==smartQueueKey())return;
@@ -15205,11 +15228,48 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     smartReturnMessage=automatic?'Reconciled · verified retained · auto-resumed':'Resumed by you';
     if(triagePaused)armScoutQueueResume();drainScoutPeekQueue();
   }
+  /* QUEUE-WATCHDOG-1 (v9.6) · the evidence queue is single-file and was
+     purely event-driven: drain only ran when kicked (peek completion,
+     visibility/pageshow/online, resume), so one lost kick — Android
+     freezing a backgrounded PWA, a blocked resume, a desynced queue
+     array — left 0 active with coins queued forever and no manual kick
+     (Refresh buttons disabled, only Stop enabled). The watchdog checks
+     every 5s: job running, nothing inflight, queued/retrying items
+     exist, not paused/hidden/stopped -> rebuild the queue array from
+     the items if desynced, then drain. Stop is still never undone, and
+     interrupted coins only rejoin when auto-resume is on. */
+  function smartQueueWatchdog(){
+    if(!triageJob||triageJob.stopped||triagePaused||document.hidden||!canCloud()||busy||pullInFlight)return false;
+    if(triageJob.owner&&triageJob.owner!==smartQueueKey())return false;
+    if(scoutPeekCount())return false;
+    var items=triageJob.items||{},changed=false;
+    Object.keys(items).forEach(function(t){
+      if(items[t]==='active'){items[t]='queued';changed=true;}
+      else if(items[t]==='interrupted'&&state.settings.smartRefreshAutoResume!==false){items[t]='queued';changed=true;}
+    });
+    var want=Object.keys(items).filter(function(t){return items[t]==='queued'||items[t]==='retrying';});
+    if(!want.length&&!scoutPeekQueue.length)return false;
+    var rebuilt=scoutPeekQueue.filter(function(t,i,a){return a.indexOf(t)===i&&(!Object.prototype.hasOwnProperty.call(items,t)||want.indexOf(t)>=0);});
+    want.forEach(function(t){if(rebuilt.indexOf(t)<0)rebuilt.push(t);});
+    if(rebuilt.join(',')!==scoutPeekQueue.join(','))changed=true;
+    scoutPeekQueue=rebuilt;
+    if(changed)smartQueueSave();
+    if(scoutPeekQueue.length){drainScoutPeekQueue();return true;}
+    return false;
+  }
+  setInterval(function(){smartQueueWatchdog();},5000);
+  function smartQueueStalled(now){
+    if(!triageJob||triageJob.stopped||triagePaused||scoutPeekCount())return false;
+    var c=triageJobCounts();if(!(c.queued+c.retrying))return false;
+    var last=Math.max(smartLastDrainAt||0,smartOutcomeTimes.length?smartOutcomeTimes[smartOutcomeTimes.length-1]:0,Date.parse(triageJob.startedAt||'')||0);
+    return (Number(now)||Date.now())-last>60000;
+  }
   function smartRefreshControlsHtml(running,c){
     var selected=triageSelected||state.settings.scoutRefreshSelected||'',blocked=running||!canCloud()||busy;
     return '<div class="srp-controls">'+
       '<button type="button" data-action="triage-all"'+(blocked?' disabled':'')+'>Refresh stale</button>'+
       '<button type="button" data-action="triage-force"'+(blocked?' disabled':'')+'>Force all</button>'+
+      (running&&smartQueueStalled()?'<button type="button" data-action="triage-watchdog">Resume now</button>':'')+
       (running?'<button type="button" data-action="triage-cancel"'+(triageJob&&triageJob.stopped?' disabled':'')+'>Stop queue</button>':'')+
       (!running&&(c.cancelled||c.interrupted)?'<button type="button" data-action="triage-smart-resume">Resume remaining</button>':'')+
       (!running&&c.failed?'<button type="button" data-action="triage-retry">Retry failed</button>':'')+'</div>'+
@@ -15464,8 +15524,8 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(triageJob&&!running&&!c.interrupted&&!triageJob.completedAt)triageJob.completedAt=new Date().toISOString();
     var stamp=triageJob&&triageJob.completedAt?new Date(triageJob.completedAt).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
     var batchDone=triageJob&&triageJob.batchState==='done';
-    var title=running?(triageJob&&triageJob.stopped?'Stopping · active request finishing':triagePaused?'Waiting for provider · will retry automatically':batchDone?'Prices updated · '+triageJob.batchCount+' of '+total+' · evidence refreshing':triageJob&&triageJob.batchState==='pending'?'Updating prices · '+total+' coins':'Refreshing · '+settled+' of '+total+' finished'):(triageJob&&triageJob.stopped?'Stopped by you':c.interrupted?'Interrupted refresh · ready to resume':c.cancelled?'Refresh stopped':c.failed?'Refresh finished with failures':'Refresh complete');
-    var eta=running?fastEtaText(total-settled,smartOutcomeTimes):'';
+    var title=running?(triageJob&&triageJob.stopped?'Stopping · active request finishing':triagePaused?'Waiting for provider · will retry automatically':smartQueueStalled()?'Stalled · tap Resume now':batchDone?'Prices updated · '+triageJob.batchCount+' of '+total+' · evidence refreshing':triageJob&&triageJob.batchState==='pending'?'Updating prices · '+total+' coins':'Refreshing · '+settled+' of '+total+' finished'):(triageJob&&triageJob.stopped?'Stopped by you':c.interrupted?'Interrupted refresh · ready to resume':c.cancelled?'Refresh stopped':c.failed?'Refresh finished with failures':'Refresh complete');
+    var eta=running?fastEtaText(total-settled,smartOutcomeTimes,Date.now()):'';
     var detail=running?c.done+' evidence verified · '+c.active+' active · '+(c.queued+c.retrying)+' queued'+(eta?' · '+eta:''):c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'')+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'');
     var retryText=triagePaused?'Retry in '+Math.max(0,Math.ceil((triagePauseUntil-Date.now())/1000))+'s · at '+new Date(triagePauseUntil).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):document.hidden?'Phone-side refresh may pause while hidden':'';
     var expanded='<div class="srp-top"><strong>'+esc(title)+'</strong></div><div class="srp-detail">'+esc(detail)+(c.interrupted?' · '+c.interrupted+' interrupted':'')+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText&&running?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+'<div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+(smartReturnMessage?'<div class="srp-detail">'+esc(smartReturnMessage)+'</div>':'')+smartRefreshControlsHtml(running,c)+'<small>'+(bgSnapshots.status==='ready'?'Server cache refreshes while the app is closed; the phone queue is the fallback.':'Phone-side queue: closed apps do not process requests.')+' Stop is never undone automatically.</small>';
@@ -15501,8 +15561,11 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
      deep per-coin evidence pass. If the deployed function predates
      batchQuotesV1 (or the batch fails), the old queue simply runs. */
   var smartOutcomeTimes=[];
-  function fastEtaText(remaining,times){
+  function fastEtaText(remaining,times,now){
     if(!(remaining>0)||!times||times.length<2)return '';
+    /* QUEUE-WATCHDOG-1 (v9.6): no outcome for 60s+ means the pace is
+       stale — suppress the ETA instead of promising ~1 min forever. */
+    if(now&&now-times[times.length-1]>60000)return '';
     var recent=times.slice(-8),span=recent[recent.length-1]-recent[0];
     if(!(span>0))return '';
     var per=span/(recent.length-1),etaMs=per*remaining;
@@ -15913,6 +15976,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     else if(a==='triage-priority'){state.settings.smartRefreshPriority=state.settings.smartRefreshPriority===false;save();triagePagePopClose();triageUpdate(false);}
     else if(a==='triage-auto-resume'){state.settings.smartRefreshAutoResume=state.settings.smartRefreshAutoResume===false;save();if(state.settings.smartRefreshAutoResume)smartScheduleReconcile();triageUpdate(false);}
     else if(a==='triage-smart-resume')smartQueueResume(false);
+    else if(a==='triage-watchdog'){smartQueueWatchdog();triageUpdate(false);}
     else if(a==='triage-force')triageStart('force');
     else if(a==='triage-refresh')triageStart('filtered');
     else if(a==='triage-all')triageStart('all');
