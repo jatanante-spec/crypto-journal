@@ -12824,8 +12824,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
-        manualSec("26 Dec 2026 — All tappables + colours (v9.8)",
+        manualSec("26 Dec 2026 — Colour every part (v9.9)",
           "<p class=\"update-when\">Latest. Scout readability — no gate, sizing or journal rule changed.</p>" +
+          "<p>RSI and MA/MACD now colour <b>every part</b>: MA and MACD each green or red on their own even when they disagree, daily MA fraction split green/red, and RSI soft-tinted by side of 50 with strong green/red at extremes. Chips are bolder so colours read at a glance.</p>", true) +
+        manualSec("26 Dec 2026 — All tappables + colours (v9.8)",
+          "<p class=\"update-when\">Previous pass. Scout readability — no gate, sizing or journal rule changed.</p>" +
           "<p>Every chip now <b>taps and explains itself</b>: score, timeframe, DIP, BREAKOUT, RECOVERY and break-even open a small detail card with value, source and freshness. One colour rule everywhere — <b>green good, red bad, amber wait, muted neutral</b>: score is coloured by the score (days left shown separately), evidence turns red when low, the evidence card colours PASS/FAIL, gate tiles tap to their reasons, stale data is amber and failed is red, and tapping <b>BUY / WAIT / NO-GO</b> counts filters the list.</p>", true) +
         manualSec("26 Dec 2026 — Honest MA, colours, done chip (v9.7)",
           "<p class=\"update-when\">Previous pass. Scout readability — no gate, sizing or journal rule changed.</p>" +
@@ -17975,15 +17978,18 @@ function triageUnfoldHtml(r, o){
     }
     function tone(v){return v>0?'green':v<0?'red':'muted';}
     function badge(ticker,text,kind,detail) { return '<button type="button" class="sbr-chip sbr-'+kind+'" data-action="sbr-details" data-indicator="'+esc(detail||'unavailable')+'" data-ticker="'+esc(ticker)+'" aria-label="'+esc(ticker+' '+text+' indicator details')+'">'+esc(text)+'</button>'; }
+    function part(text,kind){return '<span class="sbr-part sbr-'+kind+'-text">'+esc(text)+'</span>';}
+    function badgeParts(ticker,label,inner,detail){return '<button type="button" class="sbr-chip sbr-parts" data-action="sbr-details" data-indicator="'+esc(detail)+'" data-ticker="'+esc(ticker)+'" aria-label="'+esc(ticker+' '+label+' indicator details')+'">'+inner+'</button>';}
+    function rsiTone(v){return v<=30?'green':v>=70?'red':v<50?'soft-green':'soft-red';}
     function html(r) {
       var ticker=r.pair.ticker,o=read(ticker),s='';
       if(!o.ready)return '<div class="sbr-badges">'+badge(ticker,'Indicators · unavailable','muted')+'</div>';
-      s+=badge(ticker,'RSI '+num(o.rsi,0)+' · 1h',o.rsi<=30?'green':o.rsi>=70?'red':'muted','rsi');
-      if(o.ma){s+=badge(ticker,o.ma.cross?'CROSSOVER · 4h':(o.ma.priceCross?'⚡ ':'')+'MA'+(o.ma.above?'↑':'↓')+' MACD'+(o.ma.bullish?'↗':'↘')+' · 4h',o.ma.above&&o.ma.bullish?'green':!o.ma.above&&!o.ma.bullish?'red':'muted','macd');}
+      s+=badgeParts(ticker,'RSI '+num(o.rsi,0)+' · 1h',part('RSI '+num(o.rsi,0),rsiTone(o.rsi))+' · 1h','rsi');
+      if(o.ma){var maLabel=(o.ma.cross?'CROSSOVER':(o.ma.priceCross?'⚡ ':'')+'MA'+(o.ma.above?'↑':'↓')+' MACD'+(o.ma.bullish?'↗':'↘'))+' · 4h';s+=badgeParts(ticker,maLabel,o.ma.cross?part('CROSSOVER','green')+' · 4h':(o.ma.priceCross?'⚡ ':'')+part('MA'+(o.ma.above?'↑':'↓'),o.ma.above?'green':'red')+' '+part('MACD'+(o.ma.bullish?'↗':'↘'),o.ma.bullish?'green':'red')+' · 4h','macd');}
       else s+=badge(ticker,'MA/MACD · warming '+o.fourHourCount+'/50','muted','macd');
       if(o.mfi!=null&&(o.mfi<30||o.mfi>70))s+=badge(ticker,'MFI '+num(o.mfi,0)+' · 1h',o.mfi<30?'green':'red','mfi');
       if(o.volume&&o.volume.ratio>=2)s+=badge(ticker,'VOL '+num(o.volume.ratio,1)+'× · 1h','green','volume');
-      if(o.alignment)s+=badge(ticker,'MA '+o.alignment.up+'/'+o.alignment.available+' · daily',o.alignment.up===o.alignment.available?'green':o.alignment.up===0?'red':'muted','daily');
+      if(o.alignment)s+=badgeParts(ticker,'MA '+o.alignment.up+'/'+o.alignment.available+' · daily',part('MA '+o.alignment.up,o.alignment.up>0?'green':'red')+part('/'+o.alignment.available+' · daily',o.alignment.up<o.alignment.available?'red':'green'),'daily');
       return '<div class="sbr-badges">'+s+'</div>';
     }
     function open(ticker,kind) {
@@ -17996,8 +18002,8 @@ function triageUnfoldHtml(r, o){
       else {
         if(o.updating)content+='<p class="sbr-updating">Updating now — readings below are the last completed evidence until this coin finishes.</p>';
         if(kind!=='daily')content+=line('Source',o.source)+line('Last hourly candle starts',o.at);
-        if(kind==='rsi')content+=line('RSI · 1h / Wilder 14',num(o.rsi,1)+(o.rsi<=30?' · oversold':o.rsi>=70?' · overbought':' · neutral'),o.rsi<=30?'green':o.rsi>=70?'red':'muted')+'<p>Existing display thresholds: green at 30 or below, red at 70 or above. Neutral readings stay muted. This is not entry approval.</p>';
-        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'▲ Above':'▼ Below',o.ma.above?'green':'red')+line('MACD · 4h / 12,26,9',o.ma.bullish?'▲ Above signal':'▼ Below signal',o.ma.bullish?'green':'red')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None',o.ma.cross?'green':'muted')+'<p>Completed UTC-aligned 4h bars. Green is bullish, red bearish, muted neutral. Mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars');
+        if(kind==='rsi')content+=line('RSI · 1h / Wilder 14',num(o.rsi,1)+(o.rsi<=30?' · oversold':o.rsi>=70?' · overbought':o.rsi<50?' · below 50':o.rsi>50?' · above 50':' · at 50'),rsiTone(o.rsi))+'<p>Strong green at 30 or below, strong red at 70 or above; soft green below 50, soft red at or above 50, so direction shows without claiming oversold or overbought. This is not entry approval.</p>';
+        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'▲ Above':'▼ Below',o.ma.above?'green':'red')+line('MACD · 4h / 12,26,9',o.ma.bullish?'▲ Above signal':'▼ Below signal',o.ma.bullish?'green':'red')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None',o.ma.cross?'green':'muted')+'<p>Completed UTC-aligned 4h bars. Green is bullish, red bearish, muted neutral. Each part is coloured on its own; mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars');
         else if(kind==='mfi')content+=line('MFI · 1h / typical price × volume',o.mfi==null?'Unavailable · validated OHLC and volume required':num(o.mfi,1)+(o.mfi<30?' · oversold':o.mfi>70?' · overbought':' · neutral'),o.mfi==null?'muted':o.mfi<30?'green':o.mfi>70?'red':'muted')+'<p>Existing badge thresholds: below 30 green; above 70 red. No missing values are substituted.</p>';
         else if(kind==='volume')content+=line('Volume / previous 20-hour mean',o.volume?num(o.volume.ratio,2)+'×':'Unavailable',o.volume&&o.volume.ratio>=2?'green':'muted')+'<p>Green highlights the existing 2× or greater volume threshold. This is activity, not a buy signal.</p>';
         else if(kind==='daily'){
