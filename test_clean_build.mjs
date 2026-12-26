@@ -11,7 +11,7 @@ for (const [name,src] of [['JavaScript.html',app],['Styles.html',styles]]) {
 }
 check(build.includes("'/cdn-cgi/challenge-platform/'")&&build.includes("'__CF$cv$params'"),'build guard names both copied artefacts');
 check(build.includes('Copied browser-check artefact remains in the static output'),'build fails if a copied artefact returns');
-check(runtime.includes("window.CJ_VERSION = 'v9.6 · 26 Dec 2026'"),'version v8.3');
+check(runtime.includes("window.CJ_VERSION = 'v9.7 · 26 Dec 2026'"),'version v8.3');
 check(app.includes('Clean build (v8.3)')&&app.indexOf('Clean build (v8.3)')<app.indexOf('Visible refresh (v8.2)'),"What's new v8.3 newest");
 /* v8.6.1: CSS appended after </style> leaked as visible text. */
 check(styles.trimStart().startsWith('<style>'),'Styles.html starts with <style>');

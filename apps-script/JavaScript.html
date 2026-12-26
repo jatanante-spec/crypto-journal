@@ -12824,8 +12824,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Honest MA, colours, done chip (v9.7)",
+          "<p class=\"update-when\">Latest. Scout readability — no gate, sizing or journal rule changed.</p>" +
+          "<p>Daily MA is now honestly <b>20/50</b> — the impossible SMA200 and \u201c(partial)\u201d label are gone, and tapping it shows price vs each average with %, closes count and daily source/date. Stats are <b>colour-coded</b>: green bullish, red bearish, muted neutral, in rows and modals. While a scan runs a floating <b>✓ n done · jump to stack</b> chip takes you to the scanning coin and green block — it never scrolls by itself.</p>", true) +
         manualSec("26 Dec 2026 — Queue watchdog (v9.6)",
-          "<p class=\"update-when\">Latest. Scout refresh — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Scout refresh — no gate, sizing or journal rule changed.</p>" +
           "<p>The evidence queue could <b>stop partway</b> — 0 active with coins still queued — if a restart signal was lost when the phone locked or the app was backgrounded, and nothing ever kicked it again. A <b>watchdog</b> now checks every few seconds and restarts a stalled queue by itself, rebuilding the waiting list if it fell out of step. If it ever does stall, the panel says <b>Stalled</b> with a <b>Resume now</b> button instead of promising \u201c~1 min left\u201d forever. <b>Stop queue</b> still means stop — the watchdog never undoes it.</p>", true) +
         manualSec("26 Dec 2026 — Bigger text, same boxes (v9.5)",
           "<p class=\"update-when\">Previous pass. Readability only — no gate, sizing or journal rule changed.</p>" +
@@ -15526,10 +15529,17 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var batchDone=triageJob&&triageJob.batchState==='done';
     var title=running?(triageJob&&triageJob.stopped?'Stopping · active request finishing':triagePaused?'Waiting for provider · will retry automatically':smartQueueStalled()?'Stalled · tap Resume now':batchDone?'Prices updated · '+triageJob.batchCount+' of '+total+' · evidence refreshing':triageJob&&triageJob.batchState==='pending'?'Updating prices · '+total+' coins':'Refreshing · '+settled+' of '+total+' finished'):(triageJob&&triageJob.stopped?'Stopped by you':c.interrupted?'Interrupted refresh · ready to resume':c.cancelled?'Refresh stopped':c.failed?'Refresh finished with failures':'Refresh complete');
     var eta=running?fastEtaText(total-settled,smartOutcomeTimes,Date.now()):'';
-    var detail=running?c.done+' evidence verified · '+c.active+' active · '+(c.queued+c.retrying)+' queued'+(eta?' · '+eta:''):c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'')+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'');
+    var detail=running?c.done+' evidence verified · '+c.active+' active · '+(c.queued+c.retrying)+' queued'+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'')+(c.failed?' · '+c.failed+' failed':'')+(eta?' · '+eta:''):c.done+' updated'+(c.failed?' · '+c.failed+' failed':'')+(c.cancelled?' · '+c.cancelled+' cancelled':'')+(stamp?' · '+stamp:'')+(triageJob&&triageJob.skipped?' · '+triageJob.skipped+' current skipped':'');
     var retryText=triagePaused?'Retry in '+Math.max(0,Math.ceil((triagePauseUntil-Date.now())/1000))+'s · at '+new Date(triagePauseUntil).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):document.hidden?'Phone-side refresh may pause while hidden':'';
     var expanded='<div class="srp-top"><strong>'+esc(title)+'</strong></div><div class="srp-detail">'+esc(detail)+(c.interrupted?' · '+c.interrupted+' interrupted':'')+(running&&c.failed?' · '+c.failed+' failed':'')+'</div>'+(retryText&&running?'<div class="srp-detail">'+esc(retryText)+'</div>':'')+'<div class="srp-detail">'+esc(backgroundRefreshLabel())+'</div>'+(smartReturnMessage?'<div class="srp-detail">'+esc(smartReturnMessage)+'</div>':'')+smartRefreshControlsHtml(running,c)+'<small>'+(bgSnapshots.status==='ready'?'Server cache refreshes while the app is closed; the phone queue is the fallback.':'Phone-side queue: closed apps do not process requests.')+' Stop is never undone automatically.</small>';
-    return scoutStatusBarHtml(scoutStatusSummary(scoutStatusInputs(c,running,total,settled)),expanded);
+    return scoutStatusBarHtml(scoutStatusSummary(scoutStatusInputs(c,running,total,settled)),expanded)+scoutDoneChipHtml();
+  }
+  function scoutDoneChipHtml(){
+    if(!scoutJobRunning()||!triageJob)return '';
+    var c=triageJobCounts();if(!c.done)return '';
+    var target=scoutTopTicker()||scoutActiveTicker()||scoutNextTicker();
+    var extra=(triageJob.skipped?' · '+triageJob.skipped+' current skipped':'')+(c.failed?' · '+c.failed+' failed':'');
+    return '<button type="button" class="scout-done-chip" data-action="srp-jump" data-ticker="'+esc(target)+'" aria-label="'+c.done+' coins done'+esc(extra)+'. Jump to scanning coin and green stack">✓ '+c.done+' done'+esc(extra)+' · jump to stack ↑</button>';
   }
   function scoutCoinRefreshState(r){
     var t=r.pair.ticker,st=triageJob&&triageJob.items[t],text='';
@@ -17892,8 +17902,8 @@ function triageUnfoldHtml(r, o){
       if(volumeReady&&validRows){var positive=0,negative=0;for(i=p.length-14;i<p.length;i++){var tp=(rows[i][2]+rows[i][3]+rows[i][4])/3, prev=(rows[i-1][2]+rows[i-1][3]+rows[i-1][4])/3;if(tp>prev)positive+=tp*v[i];else if(tp<prev)negative+=tp*v[i];}if(positive+negative>0)o.mfi=negative===0?100:100-100/(1+positive/negative);}
       var daily=input.daily||[];
       if(daily.length>=20&&daily.every(function(x){return typeof x==='number'&&isFinite(x)&&x>0;})){
-        var last=daily[daily.length-1],levels=[20,50,200].map(function(period){return {period:period,value:daily.length>=period?mean(daily.slice(-period)):null};});
-        o.alignment={levels:levels,available:levels.filter(function(x){return x.value!=null;}).length,up:levels.filter(function(x){return x.value!=null&&last>x.value;}).length};
+        var last=daily[daily.length-1],levels=[20,50].map(function(period){return {period:period,value:daily.length>=period?mean(daily.slice(-period)):null};});
+        o.alignment={levels:levels,available:levels.filter(function(x){return x.value!=null;}).length,up:levels.filter(function(x){return x.value!=null&&((typeof input.price==='number'&&input.price>0)?input.price:last)>x.value;}).length,closes:daily.length,lastClose:last,price:(typeof input.price==='number'&&isFinite(input.price)&&input.price>0)?input.price:last,dailyMeta:input.dailyMeta||null};
       }
       return o;
     }
@@ -17901,18 +17911,19 @@ function triageUnfoldHtml(r, o){
       var book=triageBook(ticker),m=book.market||{},f=m.hourlyFeed||{},pair=allPairsList(state.settings).filter(function(x){return x.ticker===ticker;})[0];
       var identity=!!(pair&&f.version===1&&f.status==='READY'&&f.coinId===pair.id&&f.currency===String(pair.vs||'gbp').toLowerCase()&&book.hourlyAts&&f.barAt===book.hourlyAts[book.hourlyAts.length-1]);
       var c=triageContext(book), vs=f.volumeSource||{};
-      return calculate({trusted:identity&&c.ready,volumeTrusted:identity&&vs.status==='READY',prices:book.hourly,ats:book.hourlyAts,volumes:book.hourlyVolumes,ohlc:m.hourlyOhlc,daily:book.closes,source:f.source,now:Date.now()});
+      var out=calculate({trusted:identity&&c.ready,volumeTrusted:identity&&vs.status==='READY',prices:book.hourly,ats:book.hourlyAts,volumes:book.hourlyVolumes,ohlc:m.hourlyOhlc,daily:book.closes,source:f.source,price:Number(m.price)||0,dailyMeta:m.dailyMeta||null,now:Date.now()});out.updating=!!(triageJob&&triageJob.items[ticker]&&['active','queued','retrying'].indexOf(triageJob.items[ticker])>=0)||!!scoutPeekInflight[ticker];return out;
     }
+    function tone(v){return v>0?'green':v<0?'red':'muted';}
     function badge(ticker,text,kind,detail) { return '<button type="button" class="sbr-chip sbr-'+kind+'" data-action="sbr-details" data-indicator="'+esc(detail||'unavailable')+'" data-ticker="'+esc(ticker)+'" aria-label="'+esc(ticker+' '+text+' indicator details')+'">'+esc(text)+'</button>'; }
     function html(r) {
       var ticker=r.pair.ticker,o=read(ticker),s='';
       if(!o.ready)return '<div class="sbr-badges">'+badge(ticker,'Indicators · unavailable','muted')+'</div>';
       s+=badge(ticker,'RSI '+num(o.rsi,0)+' · 1h',o.rsi<=30?'green':o.rsi>=70?'red':'muted','rsi');
-      if(o.ma){s+=badge(ticker,o.ma.cross?'CROSSOVER · 4h':(o.ma.priceCross?'⚡ ':'')+'MA'+(o.ma.above?'↑':'↓')+' MACD'+(o.ma.bullish?'↗':'↘')+' · 4h','purple','macd');}
+      if(o.ma){s+=badge(ticker,o.ma.cross?'CROSSOVER · 4h':(o.ma.priceCross?'⚡ ':'')+'MA'+(o.ma.above?'↑':'↓')+' MACD'+(o.ma.bullish?'↗':'↘')+' · 4h',o.ma.above&&o.ma.bullish?'green':!o.ma.above&&!o.ma.bullish?'red':'muted','macd');}
       else s+=badge(ticker,'MA/MACD · warming '+o.fourHourCount+'/50','muted','macd');
       if(o.mfi!=null&&(o.mfi<30||o.mfi>70))s+=badge(ticker,'MFI '+num(o.mfi,0)+' · 1h',o.mfi<30?'green':'red','mfi');
       if(o.volume&&o.volume.ratio>=2)s+=badge(ticker,'VOL '+num(o.volume.ratio,1)+'× · 1h','cyan','volume');
-      if(o.alignment)s+=badge(ticker,'MA '+o.alignment.up+'/'+o.alignment.available+' · daily'+(o.alignment.available<3?' (partial)':''),'purple','daily');
+      if(o.alignment)s+=badge(ticker,'MA '+o.alignment.up+'/'+o.alignment.available+' · daily',o.alignment.up===o.alignment.available?'green':o.alignment.up===0?'red':'muted','daily');
       return '<div class="sbr-badges">'+s+'</div>';
     }
     function open(ticker,kind) {
@@ -17920,21 +17931,32 @@ function triageUnfoldHtml(r, o){
       var old=document.getElementById('sbr-dialog');if(old)old.remove();
       var o=read(ticker),dialog=document.createElement('dialog');dialog.id='sbr-dialog';dialog.className='sbr-dialog';
       var content='<p>Indicators are descriptive only. Existing Gates, confidence, sizing and ticket rules are unchanged.</p>';
-      function line(k,v){return '<div class="sbr-detail"><span>'+esc(k)+'</span><b>'+esc(v)+'</b></div>';}
+      function line(k,v,cls){return '<div class="sbr-detail"><span>'+esc(k)+'</span><b'+(cls?' class="sbr-'+cls+'-text"':'')+'>'+esc(v)+'</b></div>';}
       if(!o.ready)content+='<p>'+esc(o.reason)+' Fetch this coin to refresh its data. No readings are substituted.</p>';
       else {
-        content+=line('Source',o.source)+line('Last hourly candle starts',o.at);
-        if(kind==='rsi')content+=line('RSI · 1h / Wilder 14',num(o.rsi,1))+'<p>Existing display thresholds: green at 30 or below, red at 70 or above. Neutral readings stay muted. This is not entry approval.</p>';
-        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'Above':'Below')+line('MACD · 4h / 12,26,9',o.ma.bullish?'Above signal':'Below signal')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None')+'<p>Completed UTC-aligned 4h bars. Purple identifies the indicator family; arrows describe direction. Mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars');
+        if(o.updating)content+='<p class="sbr-updating">Updating now — readings below are the last completed evidence until this coin finishes.</p>';
+        if(kind!=='daily')content+=line('Source',o.source)+line('Last hourly candle starts',o.at);
+        if(kind==='rsi')content+=line('RSI · 1h / Wilder 14',num(o.rsi,1)+(o.rsi<=30?' · oversold':o.rsi>=70?' · overbought':' · neutral'),o.rsi<=30?'green':o.rsi>=70?'red':'muted')+'<p>Existing display thresholds: green at 30 or below, red at 70 or above. Neutral readings stay muted. This is not entry approval.</p>';
+        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'▲ Above':'▼ Below',o.ma.above?'green':'red')+line('MACD · 4h / 12,26,9',o.ma.bullish?'▲ Above signal':'▼ Below signal',o.ma.bullish?'green':'red')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None',o.ma.cross?'green':'muted')+'<p>Completed UTC-aligned 4h bars. Green is bullish, red bearish, muted neutral. Mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars');
         else if(kind==='mfi')content+=line('MFI · 1h / typical price × volume',o.mfi==null?'Unavailable · validated OHLC and volume required':num(o.mfi,1))+'<p>Existing badge thresholds: below 30 green; above 70 red. No missing values are substituted.</p>';
         else if(kind==='volume')content+=line('Volume / previous 20-hour mean',o.volume?num(o.volume.ratio,2)+'×':'Unavailable')+'<p>Cyan highlights the existing 2× or greater volume threshold. This is activity, not a buy signal.</p>';
         else if(kind==='daily'){
-          content+=line('Daily MA alignment',o.alignment?o.alignment.up+'/'+o.alignment.available+' available':'Unavailable');
-          if(o.alignment)o.alignment.levels.forEach(function(x){content+=line('Daily SMA'+x.period,x.value==null?'Unavailable · insufficient daily closes':priceGbp(x.value,6));});
-          content+='<p>Purple identifies MA alignment. The fraction counts only available periods; missing SMA200 is never a failed check. Partial coverage remains explicit.</p>';
+          if(o.alignment){
+            var al=o.alignment,meta=al.dailyMeta||{},ats=Array.isArray(meta.ats)?meta.ats:[];
+            content+=line('Daily source',meta.source||'Daily closes (source not recorded)');
+            content+=line('Daily closes',String(al.closes));
+            content+=line('Last daily close',ats.length?new Date(ats[ats.length-1]).toISOString().slice(0,10):'Date not recorded');
+            content+=line('Price',priceGbp(al.price,4));
+            al.levels.forEach(function(x){
+              if(x.value==null){content+=line('Daily SMA'+x.period,'Unavailable · needs '+x.period+' daily closes','muted');return;}
+              var diff=(al.price-x.value)/x.value*100,above=al.price>x.value;
+              content+=line('Daily SMA'+x.period,priceGbp(x.value,6)+' · '+(above?'▲ above +':'▼ below ')+num(diff,1)+'%',above?'green':'red');
+            });
+            content+='<p>Price above '+al.up+' of '+al.available+' daily averages (20/50). Green is above, red below. Descriptive only — Gates and verdicts unchanged.</p>';
+          }else content+=line('Daily MA 20/50','Unavailable · needs at least 20 daily closes','muted');
         }else content+='<p>Select an individual indicator for its specific details.</p>';
       }
-      dialog.innerHTML='<header><h3>'+esc(ticker)+' · '+esc(({rsi:'RSI · 1h',macd:'MA / MACD · 4h',mfi:'MFI · 1h',volume:'Volume · 1h',daily:'Daily MA alignment',unavailable:'Indicators unavailable'})[kind]||'Indicator details')+'</h3><button type="button" data-action="sbr-close" aria-label="Close indicator details">×</button></header>'+content;
+      dialog.innerHTML='<header><h3>'+esc(ticker)+' · '+esc(({rsi:'RSI · 1h',macd:'MA / MACD · 4h',mfi:'MFI · 1h',volume:'Volume · 1h',daily:'Daily MA 20/50',unavailable:'Indicators unavailable'})[kind]||'Indicator details')+'</h3><button type="button" data-action="sbr-close" aria-label="Close indicator details">×</button></header>'+content;
       document.body.appendChild(dialog);dialog.addEventListener('close',function(){dialog.remove();});dialog.addEventListener('click',function(e){if(e.target===dialog)dialog.close();});dialog.showModal();
     }
     document.addEventListener('click',function(e){var b=e.target.closest('[data-action="sbr-details"], [data-action="sbr-close"]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();if(b.dataset.action==='sbr-close'){var d=document.getElementById('sbr-dialog');if(d)d.close();}else open(b.dataset.ticker,b.dataset.indicator);},true);

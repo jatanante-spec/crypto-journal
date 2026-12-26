@@ -234,7 +234,7 @@ check(app.includes('maybeLoadMarketSnapshots()') && app.includes("if (page === \
 check(app.includes("bgSnapshots={status:'unavailable',at:'',count:0}"),
   'missing table feature-detects to phone queue fallback');
 check(app.includes('backgroundRefreshLabel()'), 'Scout progress card shows background label');
-check(runtime.includes("window.CJ_VERSION = 'v9.6 · 26 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v9.7 · 26 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
 check(app.includes('22 Dec 2026 — Background refresh auth fix (v7.1)'), "What's new entry for v7.1");
 check(app.includes('22 Dec 2026 — Background refresh (v7)'), "What's new entry for v7");
 check(app.includes('needs the one-time server setup'), "What's new honest that setup is required");
