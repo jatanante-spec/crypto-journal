@@ -345,17 +345,9 @@
     { ticker: "WIF", id: "dogwifcoin", vs: "gbp", sample: 1.9, name: "dogwifhat", core: false },
     { ticker: "BONK", id: "bonk", vs: "gbp", sample: 0.000018, name: "Bonk", core: false }
   ];
-  var LIBRARY_PAGE_SIZE = 30;
-  var libraryPage = 0;
-  var libraryDetailTicker = null, librarySort = "saved", libraryRoomy = false;
-  var libraryFilter = "";
-  var libraryLastView = "";
-  var watchlistOpen = false;
-  var watchlistQuery = "";
+  var watchlistQuery = "";   /* HONESTY-1: sheet paging/sort/open state deleted with the sheet */
   var watchlistToast = "";
   var watchlistMode = "library";
-  /** Session: expand Scout / Find sheet to full viewport. */
-  var watchlistFull = false;
   var findHits = [];
   var findBusy = false;
   var findSearchTimer = null;
@@ -366,7 +358,6 @@
   var scoutPeekStarted = {};
   /** Queued Peek tickers — drained with limited concurrency. */
   var scoutPeekQueue = [];
-  var SCOUT_PEEK_MAX = 2;
   var scoutSelected = "";
   /** Flat Picture lens: bid = new-long gates; exit = if-you-were-long sell zone. */
   var climateLens = "bid";
@@ -677,28 +668,13 @@
     if(!coinWasSaved||coinMetaChanged||wasRemoved)recordCoinChange(pair, undefined, {archived:false});
   }
 
-  function openWatchlist(mode) {
-    watchlistOpen = true;
-    watchlistToast = "";
-    if (mode) watchlistMode = mode;
-    if (watchlistMode === "find") scheduleFindSearch();
-    syncWatchlistUi();
-    var input=document.getElementById("wl-search");if(input)input.focus();
-  }
-
   function closeWatchlist() {
     findSearchSeq++;clearTimeout(findSearchTimer);
-    watchlistOpen = false;
     watchlistQuery = "";
     watchlistToast = "";
     findHits = [];
     findBusy = false;
     /* Peek queue keeps draining in the background; results still save to books. */
-    syncWatchlistUi();
-  }
-
-  function setWatchlistFull(on) {
-    watchlistFull = !!on;
     syncWatchlistUi();
   }
 
@@ -739,17 +715,6 @@
       : "Peeking " + want + "…";
     syncWatchlistUi();
     drainScoutPeekQueue();
-  }
-
-  function runScoutPeekAllVisible() {
-    if(!canCloud()){watchlistToast='Refresh needs the deployed Apps Script app.';syncWatchlistUi();return;}
-    if(scoutPeekCount()||scoutPeekQueue.length){watchlistToast='Wait for this batch or cancel its queue first.';syncWatchlistUi();return;}
-    var list=libraryPageCoins().filter(function(c){return state.settings.coinLibrary.indexOf(c.ticker)>=0;});
-    if(list.length>10&&!window.confirm('Refresh all '+list.length+' saved coins? The queue continues automatically and verifies each response. Continue?'))return;
-    scoutPeekRetryCounts={};
-    list.forEach(function(c){ensureCoinBook(c.ticker);scoutPeekQueue.push(c.ticker);});
-    watchlistToast='Refreshing all '+list.length+' saved coins. The queue will continue automatically and verify each returned update.';
-    drainScoutPeekQueue();syncWatchlistUi();
   }
 
   function drainScoutPeekQueue() {
@@ -867,15 +832,6 @@
     enqueueScoutPeek(ticker);
   }
 
-  function setWatchlistMode(mode) {
-    if(mode==='scout'){closeWatchlist();page='scout';render();return;}
-    findSearchSeq++;findHits=[];findBusy=false;clearTimeout(findSearchTimer);
-    watchlistMode=['library','favourites','find','scout'].indexOf(mode)>=0?mode:'library';
-    libraryPage=0;watchlistQuery='';watchlistToast='';
-    if(watchlistMode==='find')scheduleFindSearch();
-    syncWatchlistUi();
-  }
-
   function localFindMatches(q) {
     q = String(q || "").trim().toLowerCase();
     var list = allPairsList(state.settings);
@@ -916,7 +872,7 @@
   }
 
   function runFindSearch() {
-    if ((!watchlistOpen && !window.matchMedia("(min-width: 1180px)").matches && !(page==='scout'&&typeof unifiedScoutScope!=='undefined'&&unifiedScoutScope==='find')) || watchlistMode !== "find") { findBusy = false; return; }
+    if (watchlistMode !== "find" && !(page==='scout'&&typeof unifiedScoutScope!=='undefined'&&unifiedScoutScope==='find')) { findBusy = false; return; }
     var q = String(watchlistQuery || "").trim();
     findHits = mergeFindHits([]);
     if (q.length < 2 || !canCloud()) {
@@ -970,41 +926,6 @@
     save();render(); // Neither a book, a favourite nor a network request is created by Save.
   }
 
-  function handleWatchlistCard(ticker) {
-    if(watchlistMode==='find'&&state.settings.coinLibrary.indexOf(ticker)<0)saveFoundCoin(ticker);
-    else scoutMakeActive(ticker);
-  }
-
-  function addCustomCoinFromSheet() {
-    var tickEl = document.getElementById("wl-ticker");
-    var idEl = document.getElementById("wl-id");
-    var sampleEl = document.getElementById("wl-sample");
-    var ticker = String(tickEl && tickEl.value || "").trim().toUpperCase();
-    var id = String(idEl && idEl.value || "").trim().toLowerCase();
-    var sample = Number(sampleEl && sampleEl.value);
-    if (!/^[A-Z0-9]{2,12}$/.test(ticker)) {
-      watchlistToast = "Ticker: 2–12 letters/numbers.";
-      syncWatchlistUi();
-      return;
-    }
-    if (!/^[a-z0-9-]{2,60}$/.test(id)) {
-      watchlistToast = "CoinGecko id looks off (e.g. decentraland).";
-      syncWatchlistUi();
-      return;
-    }
-    if (!(sample > 0)) sample = 1;
-    upsertCustomCoin({ ticker: ticker, id: id, sample: sample, name: ticker });
-    normalizeWatchlist(state.settings);
-    watchlistToast=ticker+' saved to Library. Star separately for quick access.';
-    if (tickEl) tickEl.value = "";
-    if (idEl) idEl.value = "";
-    if (sampleEl) sampleEl.value = "";
-    save();
-    render();
-    watchlistOpen = true;
-    syncWatchlistUi();
-  }
-
   function fmtWatchPx(n) {
     n = Number(n);
     if (!(n > 0)) return "—";
@@ -1014,27 +935,6 @@
     return priceNum(n, 4);
   }
 
-  function cardsForWatchlistMode() {
-    normalizeWatchlist(state.settings);
-    var q=String(watchlistQuery||'').trim().toLowerCase();
-    if(watchlistMode==='find')return findHits.length?findHits:localFindMatches(watchlistQuery);
-    return libraryPairs().filter(function(c){return (watchlistMode!=='favourites'||state.settings.watchlist.indexOf(c.ticker)>=0)&&(!q||(c.ticker+' '+c.name+' '+c.id).toLowerCase().indexOf(q)>=0);});
-  }
-  function libraryPageCoins() {
-    // One continuous list; Find retains its existing bounded provider results.
-    var list=cardsForWatchlistMode().slice();
-    if(librarySort!=='saved')list.sort(function(a,b){return String(librarySort==='az'?a.ticker:a.name||a.ticker).localeCompare(String(librarySort==='az'?b.ticker:b.name||b.ticker));});
-    return list;
-  }
-  function libraryQuote(c) {
-    var book=state.books&&state.books[c.ticker],m=c.ticker===state.settings.coinTicker?state.market:book&&book.market;
-    if(!m||!m.lastFetchedAt||!(Number(m.price)>0))return 'Not fetched';
-    var age=Date.now()-Date.parse(m.lastFetchedAt);
-    if(!isFinite(age)||age<0)return 'Timestamp unavailable';
-    return priceGbp(m.price,2)+' · '+ageLabel(age)+(age>=STALE_MS?' · stale':'')+' · '+(m.source||'feed');
-  }
-
-  /** Climate glimpse for Scout — uses book tape; does not unlock Log. */
   function scoutClimateFromBook(book) {
     if (!book || !book.market) return null;
     var savedH = state.hourly;
@@ -1084,24 +984,6 @@
       state.hourlyVolumes = savedV;
       state.hourlyAts = savedA;
     }
-  }
-
-  function scoutAgeLabel(iso) {
-    if (!iso) return "";
-    var ms = Date.now() - new Date(iso).getTime();
-    if (!(ms >= 0)) return "";
-    return ageLabel(ms);
-  }
-
-  function scoutChipHtml(cl) {
-    if (!cl) {
-      return '<span class="scout-chip">No tape</span><span class="scout-chip">Peek to load</span>';
-    }
-    return (
-      '<span class="scout-chip ' + (cl.tideOk ? "ok" : "bad") + '">' + esc(cl.tide) + "</span>" +
-      '<span class="scout-chip ' + (cl.hourOk ? "ok" : "mid") + '">' + esc(cl.hour) + "</span>" +
-      '<span class="scout-chip ' + (cl.locOk ? "ok" : "mid") + '">' + esc(cl.loc) + "</span>"
-    );
   }
 
   function applyPeekToBook(ticker, live) {
@@ -1176,88 +1058,21 @@
     upsertCustomCoin(hit);
     // Active workspace is independent of the favourites row.
     applyPair(want);watchlistToast=want+' active · previous coin draft kept.';
-    if(!window.matchMedia('(min-width: 1180px)').matches)watchlistOpen=false;
     syncWatchlistUi();
   }
 
-  function scoutMoodValue() {
-    var m = String((state.settings && state.settings.scoutMood) || "ink").toLowerCase();
-    if (m !== "ink" && m !== "slate" && m !== "paper") m = "ink";
-    state.settings.scoutMood = m;
-    return m;
-  }
-
-  function setScoutMood(mood) {
-    var m = String(mood || "ink").toLowerCase();
-    if (m !== "ink" && m !== "slate" && m !== "paper") m = "ink";
-    state.settings.scoutMood = m;
-    save();
-    syncWatchlistUi();
-  }
-
+  /* HONESTY-1 · the watchlist sheet is deleted: nothing opened it
+     (openWatchlist had zero callers) and its render referenced element
+     ids that no longer exist, so opening it would have crashed. The
+     watchlist DATA stays live: favourites, library, Scout Find
+     (watchlistMode/Query, findHits), peek queue and quick-switch.
+     syncWatchlistUi keeps its name/signature for its many callers and
+     now does only the live work it always did first. */
   function syncWatchlistUi() {
     smartQueueSave();
     if(page==='scout')triageUpdate();
     var coinStatusEl=document.getElementById('coin-sync-status');if(coinStatusEl)coinStatusEl.textContent=coinSyncStatus||'Coins: waiting for sync';
-    var root=document.getElementById('watchlist-root');if(!root)return;
-    var desktop=window.matchMedia('(min-width: 1180px)').matches;
-    root.hidden=!watchlistOpen;root.classList.toggle('on',watchlistOpen);
-    if(root.hidden)return;
-    normalizeWatchlist(state.settings);
-    if(watchlistMode==='seats')watchlistMode='favourites';
-    var view=watchlistMode+'|'+watchlistQuery;
-    var viewChanged=view!==libraryLastView;
-    if(viewChanged){libraryPage=0;libraryDetailTicker=null;libraryLastView=view;}
-    var sheet=document.getElementById('watchlist-sheet');sheet.classList.toggle('full',!!watchlistFull);sheet.setAttribute('aria-modal',desktop?'false':'true');
-    document.getElementById('wl-title').textContent='Coin library';
-    document.getElementById('library-count').textContent=state.settings.coinLibrary.length+' saved · '+state.settings.watchlist.length+' favourites';
-    document.querySelectorAll('#wl-mode-tabs [data-wl-mode]').forEach(function(b){b.classList.toggle('on',b.dataset.wlMode===watchlistMode);b.setAttribute('aria-pressed',b.dataset.wlMode===watchlistMode);});
-    var input=document.getElementById('wl-search');if(document.activeElement!==input)input.value=watchlistQuery;
-    input.placeholder=watchlistMode==='find'?'Find ticker or name…':'Search saved coins…';
-    var rows=libraryPageCoins(),catalog=document.getElementById('wl-catalog'),scroll=viewChanged?0:catalog.scrollTop;
-    var focused=document.activeElement,focusAction=catalog.contains(focused)&&focused.getAttribute('data-action'),focusTicker=focusAction&&focused.getAttribute('data-ticker');
-    sheet.classList.toggle('library-roomy',libraryRoomy);
-    catalog.innerHTML=rows.map(function(c,i){
-      var saved=state.settings.coinLibrary.indexOf(c.ticker)>=0,fav=state.settings.watchlist.indexOf(c.ticker)>=0,active=state.settings.coinTicker===c.ticker,expanded=libraryDetailTicker===c.ticker;
-      var book=state.books&&state.books[c.ticker],cl=watchlistMode==='scout'?scoutClimateFromBook(book):null;
-      return '<article class="library-coin'+(active?' active':'')+'"><div class="library-coin-top"><button type="button" class="library-open" data-action="library-open" data-ticker="'+esc(c.ticker)+'" aria-label="Open '+esc(c.name||c.ticker)+(active?' (active workspace)':'')+'"'+(!saved?' disabled':'')+'><b>'+esc(c.ticker)+'</b><span title="'+esc(c.name||c.ticker)+'">'+esc(c.name||c.ticker)+'</span>'+(active?'<i class="library-active-dot" aria-hidden="true"></i>':'')+'</button>'+(saved?'<button type="button" class="library-star'+(fav?' on':'')+'" data-action="library-star" data-ticker="'+esc(c.ticker)+'" aria-pressed="'+fav+'" aria-label="'+(fav?'Unfavourite ':'Favourite ')+esc(c.ticker)+'">'+(fav?'★':'☆')+'</button>':'<button type="button" class="library-save" data-action="library-save" data-ticker="'+esc(c.ticker)+'" aria-label="Save '+esc(c.name||c.ticker)+'">+ Save</button>')+'<button type="button" class="library-info" data-action="library-details" data-ticker="'+esc(c.ticker)+'" aria-label="Details for '+esc(c.ticker)+'" aria-expanded="'+expanded+'" aria-controls="library-detail-'+i+'">ⓘ</button></div><div id="library-detail-'+i+'" class="library-details"'+(expanded?'':' hidden')+'><b>'+esc(c.name||c.ticker)+'</b><small>'+esc(c.id)+'</small><p class="library-price">'+esc(libraryQuote(c))+'</p><div class="library-row-actions"><span>'+(active?'Active workspace':saved?(fav?'Favourite':'Saved'):'Not saved')+'</span>'+(saved?'<button type="button" data-action="library-peek" data-ticker="'+esc(c.ticker)+'"'+(scoutPeekPending(c.ticker)||!canCloud()?' disabled':'')+'>'+(scoutPeekPending(c.ticker)?'Queued / fetching':'Refresh this coin')+'</button>':'')+'</div>'+(cl?'<p class="library-climate">'+esc(cl.bias)+' · Scout backdrop, not entry approval</p>':'')+'</div></article>';
-    }).join('')||'<p class="library-empty">'+(findBusy?'Searching…':watchlistMode==='favourites'?'No matching favourites. Star a saved coin or clear your search.':'No matching coins. Clear search or use Find to save more.')+'</p>';
-    if(watchlistMode==='scout')catalog.innerHTML=renderScoutCatalogHtml()||'<p class="library-empty">No matching saved coins.</p>';
-    document.getElementById('scout-restored-tools').hidden=watchlistMode!=='scout';
-    document.querySelector('.library-hint').textContent=watchlistMode==='scout'?'Tap coin to open · ⓘ freshness / favourite':'Tap a coin to open · ★ favourite · ⓘ details';
-    catalog.scrollTop=scroll;
-    if(focusAction){var match=Array.prototype.slice.call(catalog.querySelectorAll('[data-action]')).find(function(el){return el.getAttribute('data-action')===focusAction&&el.getAttribute('data-ticker')===focusTicker;});if(match)match.focus({preventScroll:true});else input.focus({preventScroll:true});}
-    document.getElementById('library-page').textContent=rows.length+' '+(watchlistMode==='find'?'results':watchlistMode==='scout'?'coins · Scout':'coins');
-    document.getElementById('library-sort').value=librarySort;
-    var n=rows.filter(function(c){return state.settings.coinLibrary.indexOf(c.ticker)>=0;}).length;
-    var batch=document.getElementById('wl-peek-all');batch.hidden=watchlistMode==='find';batch.disabled=!n||!canCloud()||!!(scoutPeekCount()+scoutPeekQueue.length);batch.textContent='Refresh all saved · '+n;
-    var scoutBatch=document.getElementById('scout-restored-batch');scoutBatch.disabled=batch.disabled;scoutBatch.textContent='Refresh all · '+n;
-    document.getElementById('library-cancel').disabled=!scoutPeekQueue.length;
-    document.getElementById('library-tools-status').textContent=(scoutPeekCount()+scoutPeekQueue.length)?' · '+scoutPeekCount()+' running / '+scoutPeekQueue.length+' queued':'';
-    document.getElementById('library-queue').textContent=scoutPeekCount()+' running · '+scoutPeekQueue.length+' queued · saving / starring sends no market requests';
-    document.getElementById('wl-toast').textContent=watchlistToast|| (findBusy?'Searching CoinGecko…':'');
-    var chars=JSON.stringify(cloudPayload()).length;   /* SYNC FIX 2: the meter has to count what is sent */
-    document.getElementById('library-storage').textContent='Approx. sync payload '+Math.round(chars/1000)+'k / 200k characters'+(chars>170000?' · Near sync limit: export a backup; reduce retained data before adding histories.':' · histories load only when opened/refreshed');
   }
-
-  function renderScoutCatalogHtml() {
-    return libraryPageCoins().map(function(c,i){
-      var active=c.ticker===state.settings.coinTicker;
-      var book=active?{market:state.market,closes:state.closes,hourly:state.hourly,hourlyVolumes:state.hourlyVolumes,hourlyAts:state.hourlyAts}:state.books&&state.books[c.ticker];
-      var m=book&&book.market,context=book?triageContext(book):{ready:false},valid=!!(m&&m.lastFetchedAt&&Number(m.price)>0&&context.ready&&m.scoutPeekStatus!=='failed'&&m.scoutPeekStatus!=='pending');
-      var cl=valid?scoutClimateFromBook(book):null;
-      var source=valid?(/peek/i.test(String(m.source||''))?'Peek':'Book'):'Empty';
-      var age=valid?scoutAgeLabel(m.lastFetchedAt):'';
-      var bias=cl?cl.bias:'—',biasClass=cl?(bias==='LOOK'?'look':'wait'):'na';
-      var raw=valid?m.change24h:null,chg=raw==null||raw===''?NaN:Number(raw);
-      var change=isFinite(chg)?(chg>=0?'+':'')+String(Math.round(chg*10)/10)+'%':'—';
-      var fav=state.settings.watchlist.indexOf(c.ticker)>=0,expanded=libraryDetailTicker===c.ticker,pending=scoutPeekPending(c.ticker);
-      var freshness=source+(valid?' · '+(age||'Fetched')+' · cached':' · not fetched');
-      return '<article class="restored-scout library-coin'+(active?' active':'')+'"><div class="restored-scout-line"><button type="button" class="restored-scout-open" data-action="library-open" data-ticker="'+esc(c.ticker)+'" aria-label="Open '+esc(c.name||c.ticker)+(active?' (active workspace)':'')+'" title="'+esc(freshness)+'"><span class="scout-src-dot src-'+source.toLowerCase()+'" title="'+source+'" aria-label="'+source+'"></span><b class="scout-sym">'+esc(c.ticker)+'</b><span class="scout-px" title="'+esc(freshness)+'">'+(valid?'£'+esc(fmtWatchPx(m.price)):'—')+'</span><span class="scout-bias '+biasClass+'">'+bias+'</span><span class="scout-chg '+(chg>0?'up':chg<0?'dn':'')+'">'+esc(change)+'</span></button><button type="button" class="restored-peek" data-action="library-peek" data-ticker="'+esc(c.ticker)+'"'+(pending||!canCloud()?' disabled':'')+'>'+(pending?'Queued':'Peek')+'</button><button type="button" class="library-info" data-action="library-details" data-ticker="'+esc(c.ticker)+'" aria-expanded="'+expanded+'" aria-controls="scout-detail-'+i+'" aria-label="Details and favourite for '+esc(c.ticker)+'">ⓘ</button></div><div id="scout-detail-'+i+'" class="library-details"'+(expanded?'':' hidden')+'><b>'+esc(c.name||c.ticker)+'</b><small>'+esc(c.id)+'</small><p>Price: '+(valid?'£'+esc(fmtWatchPx(m.price)):'Not fetched')+'</p><div class="restored-scout-meta"><span>'+esc(freshness)+'</span><button type="button" class="library-star'+(fav?' on':'')+'" data-action="library-star" data-ticker="'+esc(c.ticker)+'" aria-pressed="'+fav+'" aria-label="'+(fav?'Unfavourite ':'Favourite ')+esc(c.ticker)+'">'+(fav?'★':'☆')+'</button></div><p>'+esc(valid?'Fetched: '+m.lastFetchedAt:'No fetched market data. Peek to load.')+'</p><p>LOOK / WAIT is a cached Scout backdrop, not entry approval or a live Gates result.</p></div></article>';
-    }).join('');
-  }
-
-  function atCapScout() { return false; }
 
   function roundN(n, d) {
     var f = Math.pow(10, d || 2);
@@ -1288,7 +1103,11 @@
     var sample = sampleBook(pair);
     return {
       market: Object.assign({}, sample.market, book && book.market ? book.market : {}),
-      closes: closesOk(book && book.closes) ? normalizeCloses(book.closes) : sample.closes.slice(),
+      /* HONESTY-1: short saved closes stay short (missing evidence waits);
+         they are never padded out with synthetic sample closes. Only a
+         book with no closes at all gets the sample set, and that book has
+         no fetch timestamp, so it renders as sample everywhere. */
+      closes: book && Array.isArray(book.closes) && book.closes.length ? normalizeCloses(book.closes) : sample.closes.slice(),
       sizer: Object.assign({}, sample.sizer, book && book.sizer ? book.sizer : {}),
       hourly: book && book.hourly && book.hourly.length ? book.hourly.slice() : [],
       hourlyVolumes: book && book.hourlyVolumes && book.hourlyVolumes.length ? book.hourlyVolumes.slice() : [],
@@ -1396,7 +1215,7 @@
     state.settings.coinId = pair.id;
     state.settings.vsCurrency = pair.vs;
     state.market = Object.assign({}, book.market);
-    state.closes = (book.closes && book.closes.length) ? book.closes.slice() : sampleBook(pair).closes.slice();
+    state.closes = (book.closes && book.closes.length) ? book.closes.slice() : [];   /* HONESTY-1: no synthetic closes */
     state.sizer = Object.assign({}, book.sizer);
     state.hourly = (book.hourly && book.hourly.length) ? book.hourly.slice() : [];
     state.hourlyVolumes = (book.hourlyVolumes && book.hourlyVolumes.length) ? book.hourlyVolumes.slice() : [];
@@ -2828,118 +2647,9 @@
     return sum;
   }
 
-  // MFE/MAE-1: Maximum Favorable/Adverse Excursion tracking
-  function computeMFE(trade) {
-    if (!trade || !trade.highs || trade.highs.length === 0) return null;
-    var entry = Number(trade.entry);
-    var side = trade.side || 'buy';
-    if (!(entry > 0)) return null;
-    var maxHigh = Math.max.apply(null, trade.highs);
-    var maxLow = Math.min.apply(null, trade.lows || trade.highs);
-    if (side === 'buy') {
-      return { mfe: maxHigh - entry, mfePct: ((maxHigh - entry) / entry) * 100 };
-    } else {
-      return { mfe: entry - maxLow, mfePct: ((entry - maxLow) / entry) * 100 };
-    }
-  }
-
-  function computeMAE(trade) {
-    if (!trade || !trade.lows || trade.lows.length === 0) return null;
-    var entry = Number(trade.entry);
-    var side = trade.side || 'buy';
-    if (!(entry > 0)) return null;
-    var maxHigh = Math.max.apply(null, trade.highs || trade.lows);
-    var maxLow = Math.min.apply(null, trade.lows);
-    if (side === 'buy') {
-      return { mae: entry - maxLow, maePct: ((entry - maxLow) / entry) * 100 };
-    } else {
-      return { mae: maxHigh - entry, maePct: ((maxHigh - entry) / entry) * 100 };
-    }
-  }
-
-  function updateTradeExcursion(trade, currentPrice) {
-    if (!trade || !currentPrice) return trade;
-    trade.highs = trade.highs || [];
-    trade.lows = trade.lows || [];
-    trade.highs.push(currentPrice);
-    trade.lows.push(currentPrice);
-    // Keep only last 1000 prices to prevent unbounded growth
-    if (trade.highs.length > 1000) trade.highs = trade.highs.slice(-1000);
-    if (trade.lows.length > 1000) trade.lows = trade.lows.slice(-1000);
-    return trade;
-  }
-
-  function renderMFEPanel(trade) {
-    if (!trade) return '';
-    var mfe = computeMFE(trade);
-    var mae = computeMAE(trade);
-    var entry = Number(trade.entry);
-    var current = Number(trade.current || trade.exit || entry);
-    var side = trade.side || 'buy';
-    var pl = side === 'buy' ? current - entry : entry - current;
-    var plPct = (pl / entry) * 100;
-    
-    var html = '<div class="mfe-mae-panel" style="background:#0e1730;border:1px solid #22304a;border-radius:8px;padding:12px;margin:8px 0;">';
-    html += '<h4 style="margin:0 0 8px 0;font-size:13px;color:#e8eefc;">MFE / MAE Analysis</h4>';
-    html += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">';
-    
-    // MFE
-    if (mfe) {
-      var mfeColor = mfe.mfe >= 0 ? '#3fb950' : '#f85149';
-      html += '<div style="background:#161b22;border-radius:6px;padding:8px;">';
-      html += '<div style="font-size:10px;color:#8b949e;">MFE (Best)</div>';
-      html += '<div style="font-size:14px;font-weight:600;color:' + mfeColor + ';">' + (mfe.mfe >= 0 ? '+' : '') + num(mfe.mfe, 2) + '</div>';
-      html += '<div style="font-size:10px;color:#8b949e;">' + (mfe.mfePct >= 0 ? '+' : '') + num(mfe.mfePct, 2) + '%</div>';
-      html += '</div>';
-    }
-    
-    // MAE
-    if (mae) {
-      var maeColor = mae.mae >= 0 ? '#f85149' : '#3fb950';
-      html += '<div style="background:#161b22;border-radius:6px;padding:8px;">';
-      html += '<div style="font-size:10px;color:#8b949e;">MAE (Worst)</div>';
-      html += '<div style="font-size:14px;font-weight:600;color:' + maeColor + ';">' + (mae.mae >= 0 ? '+' : '') + num(mae.mae, 2) + '</div>';
-      html += '<div style="font-size:10px;color:#8b949e;">' + (mae.maePct >= 0 ? '+' : '') + num(mae.maePct, 2) + '%</div>';
-      html += '</div>';
-    }
-    
-    // Current P/L
-    var plColor = pl >= 0 ? '#3fb950' : '#f85149';
-    html += '<div style="background:#161b22;border-radius:6px;padding:8px;">';
-    html += '<div style="font-size:10px;color:#8b949e;">Current P/L</div>';
-    html += '<div style="font-size:14px;font-weight:600;color:' + plColor + ';">' + (pl >= 0 ? '+' : '') + num(pl, 2) + '</div>';
-    html += '<div style="font-size:10px;color:#8b949e;">' + (plPct >= 0 ? '+' : '') + num(plPct, 2) + '%</div>';
-    html += '</div>';
-    
-    // Efficiency
-    if (mfe && mfe.mfe > 0) {
-      var efficiency = (pl / mfe.mfe) * 100;
-      var effColor = efficiency >= 70 ? '#3fb950' : efficiency >= 40 ? '#d29922' : '#f85149';
-      html += '<div style="background:#161b22;border-radius:6px;padding:8px;">';
-      html += '<div style="font-size:10px;color:#8b949e;">Efficiency</div>';
-      html += '<div style="font-size:14px;font-weight:600;color:' + effColor + ';">' + num(efficiency, 0) + '%</div>';
-      html += '<div style="font-size:10px;color:#8b949e;">P/L ÷ MFE</div>';
-      html += '</div>';
-    }
-    
-    html += '</div>';
-    
-    // Insight
-    if (mfe && mae) {
-      var insight = '';
-      if (mfe.mfe > 0 && pl < mfe.mfe * 0.5) {
-        insight = '⚠️ You gave back ' + num(((mfe.mfe - pl) / mfe.mfe) * 100, 0) + '% of best profit. Consider tightening stop.';
-      } else if (mae.mae > entry * 0.02) {
-        insight = '⚠️ Drawdown was ' + num(mae.maePct, 1) + '%. Review stop placement.';
-      } else {
-        insight = '✅ Trade management looks efficient.';
-      }
-      html += '<p style="font-size:11px;color:#8b949e;margin:8px 0 0 0;">' + insight + '</p>';
-    }
-    
-    html += '</div>';
-    return html;
-  }
+  /* HONESTY-1 · MFE/MAE panel removed: updateTradeExcursion had zero
+     callers, so trade highs/lows were never populated and the panel could
+     only ever show a duplicated current P/L. */
 
   function roomLeft(session) {
     return Math.max(0, (Number(session && session.leftLoss) || 0) - openRiskGbp());
@@ -4041,16 +3751,6 @@
       };
     }
 
-    var bias = 0;
-    if (days.tone === "up") bias += 0.45;
-    if (days.tone === "dn") bias -= 0.55;
-    if (weeks.tone === "up") bias += 0.2;
-    if (weeks.tone === "dn") bias -= 0.25;
-    if (months.tone === "up") bias += 0.1;
-    if (months.tone === "dn") bias -= 0.15;
-    if (months.tone === "up" && days.tone === "dn") bias = Math.min(bias, -0.25);
-    bias = clamp(bias, -1, 1);
-
     var coachTag = "Horizons · backdrop";
     var coachLine = months.label + " · " + weeks.label + " · " + days.label +
       " — read clocks, then Gates.";
@@ -4058,7 +3758,7 @@
     if (months.tone === "up" && days.tone === "dn") {
       coachTag = "Clock conflict";
       coachLine = "Months↑ · Days↓ — pullback inside a bull, not a green light to chase.";
-      coachSub = "Cone leans soft near-term. Wait Days to stop printing lower lows + Gates clear.";
+      coachSub = "The grey cone stays centred on the last price — it does not lean. Wait Days to stop printing lower lows + Gates clear.";
     } else if (months.tone === "up" && weeks.tone === "up" && days.tone === "up") {
       coachLine = "All three clocks lean up — Bid only if Gates are green (Cheaper half + Hour cool).";
     } else if (months.tone === "up" && weeks.tone === "up" && days.tone === "mid") {
@@ -4073,7 +3773,6 @@
       months: months,
       weeks: weeks,
       days: days,
-      bias: bias,
       coachTag: coachTag,
       coachLine: coachLine,
       coachSub: coachSub
@@ -4082,7 +3781,7 @@
 
   /** ATR scenario band for Swing map — not a promised price path. */
   /** Illustrative hourly-ATR envelope, NOT a confidence interval or expected path. */
-  function buildSwingCone(lastPx, atrAbs, hours, bias) {
+  function buildSwingCone(lastPx, atrAbs, hours) {   /* HONESTY-1: neutral centre, no directional bias */
     lastPx=Number(lastPx);atrAbs=Number(atrAbs);hours=Number(hours);
     if(!(lastPx>0)||!(atrAbs>0)||![24,72,120].includes(hours))return {mid:[],hi:[],lo:[],steps:0};
     var steps=Math.max(4,Math.round(hours/6)),mid=[],hi=[],lo=[];
@@ -4311,7 +4010,7 @@
     var coneHours = Number(coneOpts.hours) || 0;
     var showCone = coneHours > 0 && lastPx > 0 && coneOpts.atrAbs > 0;
     var cone = showCone
-      ? buildSwingCone(lastPx, coneOpts.atrAbs, coneHours, coneOpts.bias)
+      ? buildSwingCone(lastPx, coneOpts.atrAbs, coneHours)
       : { mid: [], hi: [], lo: [], steps: 0 };
     var allVals = vals.slice();
     (coneOpts.ema || []).forEach(function(v){if(v!=null&&isFinite(v)&&v>0)allVals.push(v);});
@@ -4473,6 +4172,12 @@
   }
 
   function horizonsBlockHtml(tape) {
+    /* HONESTY-1: horizon chips are built from 7/14/30d changes, which are
+       synthetic (+4/+8/+12%) until Fetch. Withhold them on sample data. */
+    if (marketFreshness().kind === "sample") {
+      return '<div class="horizons-block"><p class="horizons-coach"><span>Horizons</span> ' +
+        'Withheld — sample data, not fetched. Tap Fetch for real 7/14/30-day changes.</p></div>';
+    }
     var hz = (tape && tape.horizons) || computeHorizons(tape, state.market);
     var keys = [
       { id: "months", title: "Months" },
@@ -4853,7 +4558,7 @@
   function openTrendDialog(mode){
     if(quickSwitchOpen)closeQuickSwitch();
     trendReturnFocus=document.activeElement;trendDialogMode=mode;trendOldOverflow=document.body.style.overflow;document.body.style.overflow='hidden';var root=document.getElementById('trend-dialog-root');root.hidden=false;
-    trendInert=[];['.app','#watchlist-root'].forEach(function(sel){var el=document.querySelector(sel);if(el){trendInert.push({el:el,value:el.inert});el.inert=true;}});
+    trendInert=[];['.app'].forEach(function(sel){var el=document.querySelector(sel);if(el){trendInert.push({el:el,value:el.inert});el.inert=true;}});
     trendRenderDialog();trendCleanGuidance(document.getElementById('trend-dialog-body'));document.getElementById('trend-dialog-close').focus();
   }
   function closeTrendDialog(){document.getElementById('trend-dialog-root').hidden=true;trendDialogMode='';document.body.style.overflow=trendOldOverflow;trendInert.forEach(function(x){x.el.inert=x.value;});trendInert=[];if(trendReturnFocus&&trendReturnFocus.isConnected)trendReturnFocus.focus();}
@@ -4917,7 +4622,7 @@
     if(c.low)level(c.low.px,'Confirmed swing low','#80b7ec');if(c.high)level(c.high.px,'Confirmed swing high','#80b7ec');
     var atr=currentAtrHourly(),enabled=atr>0;
     var controls='<div class="cone-tools" role="group" aria-label="Illustrative grey cone horizon"><span>Grey cone</span>'+[0,24,72,120].map(function(h){return '<button type="button" data-action="swing-cone" data-hours="'+h+'" class="board-mark '+(swingConeHours===h?'on':'')+'" aria-pressed="'+(swingConeHours===h)+'"'+(!enabled&&h?' disabled':'')+'>'+(h===0?'Off':h===120?'5d':h+'h')+'</button>';}).join('')+'<button type="button" class="cone-what" data-action="swing-cone-tip">What is this?</button></div>';
-    var chart=swingSparkSvg(c.prices,c.low?c.low.i:null,c.high?c.high.i:null,640,220,'~7d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,bias:0,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
+    var chart=swingSparkSvg(c.prices,c.low?c.low.i:null,c.high?c.high.i:null,640,220,'~7d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
     var note=enabled?(swingConeHours?'Grey cone: '+(swingConeHours===120?'5d':swingConeHours+'h')+' illustrative range, not a forecast or confidence interval.':'Cone hidden. Price, EMA and swing markers remain visible.'):'Cone unavailable: real hourly OHLC ATR is missing. No proxy is substituted.';
     return '<div class="context-chart restored-swing">'+controls+chart+'<div class="context-legend"><span>Mint · hourly price</span><span>Gold · hourly EMA20</span><span>Red / green dots · latest confirmed high / low · tap for dates</span>'+levels.map(function(l){return '<span style="color:'+l.col+'">'+esc(l.label)+' '+esc(priceGbp(l.v,3))+'</span>';}).join('')+'</div><p class="cone-disclaimer">'+esc(note)+'</p><details class="context-chart-detail"><summary>Chart evidence</summary><p>'+esc(c.details)+'</p><p>Confirmed pivots use two completed bars on each side. Dots mark where they occurred; their flyouts show the later confirmation time. Current reference lines are not a historical backtest. Live quote can differ from the last plotted hourly observation.</p></details></div>';
   }
@@ -5273,7 +4978,9 @@
     var fresh = marketFreshness();
     if (!fresh.stale) return "";
     return '<p class="trust-banner" role="status">⚠ ' +
-      (fresh.kind === "sample" ? "Sample prices" : "Stale prices") +
+      (fresh.kind === "sample"
+        ? "Sample prices — synthetic closes/changes, not fetched. Tape, chips and score are withheld or labelled sample."
+        : "Stale prices") +
       " — Fetch before trusting Stop, Target or P/L.</p>";
   }
 
@@ -7313,6 +7020,17 @@
   }
   function climatePctStr(x, dp){ return (x < 0 ? '\u2212' : '+') + Math.abs(x).toFixed(dp) + '%'; }
   function climateOrd(n){ var sfx = ['th','st','nd','rd'], v = n % 100; return n + (sfx[(v - 20) % 10] || sfx[v] || sfx[0]); }
+  /* HONESTY-1 · backdrop EMA is in the Coinbase pair's currency, which is
+     USD whenever the GBP product does not exist. It was always labelled £.
+     Read the currency from the payload (new field, or the source product
+     in older cached payloads) and label what it actually is. */
+  function climateEmaText(part){
+    if(!part||!(Number(part.ema)>0))return '';
+    var cur=String(part.currency||'').toUpperCase();
+    if(!cur){var m=String(part.source||'').match(/-([A-Za-z]{3})\b/);cur=m?m[1].toUpperCase():'';}
+    var sym=cur==='GBP'?'\u00a3':cur==='USD'?'$':cur==='EUR'?'\u20ac':cur?cur+' ':'';
+    return 'EMA20 '+sym+priceNum(part.ema,4)+(cur?' ('+cur+')':' (currency unknown)');
+  }
   function climateTrendDir(x){
     if (!x || !(x.close > 0) || !(x.ema > 0) || !(x.emaPrev > 0)) return null;
     return x.close > x.ema && x.ema > x.emaPrev ? 'up' : x.close < x.ema && x.ema < x.emaPrev ? 'down' : 'flat';
@@ -7353,7 +7071,7 @@
       detail: bdValue === 'Unknown' ? 'Higher-timeframe trends unavailable' : parts.map(function(p){ return p[0] + ' ' + (climateTrendDir(p[2]) || 'unknown'); }).join(' \u00b7 '),
       prose: 'Backdrop checks whether the bigger picture agrees with a long: the ' + coin + ' daily and 4-hour trends' + (coin !== 'BTC' ? ' and the BTC daily trend (BTC usually leads the market)' : '') + '. Up = close above a rising 20-period EMA; down = close below a falling one; anything else is flat. Completed candles only. Mixed is common and is not a warning on its own.',
       nums: parts.map(function(p){ var d = climateTrendDir(p[2]);
-        return [p[0], d ? d.toUpperCase() + (p[1] !== 'BTC' ? ' \u00b7 EMA20 ' + priceGbp(p[2].ema) : '') : 'Unknown']; }).concat([['Source', 'Coinbase candles']]),
+        return [p[0], d ? d.toUpperCase() + ' \u00b7 ' + climateEmaText(p[2]) : 'Unknown']; }).concat([['Source', 'Coinbase candles']]),
       key: bdValue === 'Unknown' ? '' : parts.map(function(p){ var d = climateTrendDir(p[2]); return p[1] + (d ? arrow[d] : '?'); }).join(' '),
       scale: bdValue === 'Unknown' ? null : {kind:'trio', parts: parts.map(function(p){ return [p[0], climateTrendDir(p[2])]; })}});
     // Positioning · perpetual funding + open interest
@@ -7465,7 +7183,7 @@
     var pci=pcInput(f.coin,{market:state.market},c);if(pcOverlay&&f.pc&&f.pc.ref&&['BREAK','HELD','INVALIDATED'].indexOf(f.pc.code)>=0)levels.push({v:f.pc.ref,label:'PC1 frozen reference (not a price forecast)',col:'#e9c26a'});
     var atr=currentAtrHourly(),enabled=atr>0,controls='<div class="cd-chart-tools"><button type="button" data-action="cd-fit" data-fit="0" aria-pressed="'+(!fit)+'">Fit market</button><button type="button" data-action="cd-fit" data-fit="1" aria-pressed="'+fit+'">Include '+(open?'position':'draft')+' levels</button><button type="button" data-action="cd-dots" aria-pressed="'+cdDots+'">High / low dots</button></div>';
     controls+='<div class="cd-chart-tools"><button type="button" data-action="pc-overlay" aria-pressed="'+pcOverlay+'">Pattern reference</button><button type="button" data-action="pc-candles" aria-pressed="'+(pcCandleView&&pci.ready)+'"'+(!pci.ready?' disabled':'')+'>Candle detail</button></div>';
-    var plot=swingSparkSvg(c.prices,cdDots&&c.low?c.low.i:null,cdDots&&c.high?c.high.i:null,640,220,'~7d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,bias:0,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
+    var plot=swingSparkSvg(c.prices,cdDots&&c.low?c.low.i:null,cdDots&&c.high?c.high.i:null,640,220,'~7d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
     return '<div class="cd-chart">'+controls+plot+(pcCandleView&&pci.ready?pcCandleSvg(pci,f.cr):'')+'<div class="cone-tools"><span>Grey cone</span>'+[0,24,72,120].map(function(h){return '<button type="button" data-action="swing-cone" data-hours="'+h+'" aria-pressed="'+(h===swingConeHours)+'"'+(!enabled&&h?' disabled':'')+'>'+(h===0?'Off':h===120?'5d':h+'h')+'</button>';}).join('')+'<button type="button" data-action="swing-cone-tip">What is this?</button></div><p class="cd-small">Mint: hourly prices · gold: hourly EMA20. '+(enabled?'Cone is illustrative, not a forecast or confidence interval.':'Cone unavailable: validated hourly ATR missing.')+'</p>'+(opt.excluded.length?'<p class="cd-warning foldp f1"class="foldp" tabindex="0" role="button" aria-expanded="false" title="Tap to read the rest">Not in this market-scale view: '+esc(opt.excluded.map(function(l){return (open?'Position ':'Draft ')+l.label+' '+priceGbp(l.v,5);}).join(' · '))+'. Include ticket levels to inspect them; no prices changed.</p>':'')+'<details class="cd-fold" data-cd-fold="chart-evidence"><summary>Chart evidence / reference prices</summary><div>'+levels.map(function(l){return '<p>'+esc(l.label+' '+priceGbp(l.v,5))+'</p>';}).join('')+'<p>'+esc(c.details)+'</p><p>Dots show confirmed pivots, with later confirmation times on inspection. The current quote may differ from the last completed hourly observation.</p></div></details></div>';
   }
   function cdVolumeBarsSvg(f) {
@@ -7546,7 +7264,7 @@
     body.querySelectorAll('details[data-p1-detail]').forEach(function(d){var id=d.getAttribute('data-p1-detail');if(Object.prototype.hasOwnProperty.call(opened,id))d.open=opened[id];if(summaryKey===id)d.querySelector('summary').focus({preventScroll:true});});
     trendCleanGuidance(body);body.scrollTop=scroll;if(key){var focus=Array.prototype.slice.call(body.querySelectorAll('[data-cd-key]')).filter(function(el){return el.getAttribute('data-cd-key')===key;})[0];if(focus)focus.focus({preventScroll:true});}
   }
-  function cdOpen(mode,cue,anchor){var d=document.getElementById('cd-dialog');if(!d)return;if(quickSwitchOpen)closeQuickSwitch(false);if(watchlistOpen)closeWatchlist();hidePillPop();cdMode=mode;cdDetailOnly=false;if(cue)cdSelected=cue;if(!d.open){cdAnchor=anchor||document.activeElement;d.showModal();}cdDialogRender();document.getElementById('cd-dialog-body').scrollTop=0;document.getElementById('cd-dialog-close').focus({preventScroll:true});}
+  function cdOpen(mode,cue,anchor){var d=document.getElementById('cd-dialog');if(!d)return;if(quickSwitchOpen)closeQuickSwitch(false);hidePillPop();cdMode=mode;cdDetailOnly=false;if(cue)cdSelected=cue;if(!d.open){cdAnchor=anchor||document.activeElement;d.showModal();}cdDialogRender();document.getElementById('cd-dialog-body').scrollTop=0;document.getElementById('cd-dialog-close').focus({preventScroll:true});}
   document.addEventListener('click',function(e){var b=e.target.closest('[data-action]');if(!b)return;var action=b.getAttribute('data-action');if(action.indexOf('cd-')!==0)return;e.preventDefault();e.stopImmediatePropagation();if(action==='cd-deck')cdOpen('deck',b.getAttribute('data-cue'),b);else if(action==='cd-why')cdOpen('why',null,b);else if(action==='cd-learn')cdOpen('learn',null,b);else if(action==='cd-close')document.getElementById('cd-dialog').close();else if(action==='cd-view'){var nextView=b.getAttribute('data-view');if(['list','focus','groups','rail'].indexOf(nextView)>=0){cdDeckView=nextView;try{localStorage.setItem(KEY+'-cue-deck-view-v1',cdDeckView);}catch(e){}}cdDetailOnly=false;cdDialogRender();}else if(action==='cd-focus-prev'||action==='cd-focus-next'){var focusCues=cdDeckFiltered(cdCues(cdFrame(false)));if(focusCues.length){var focusIndex=focusCues.map(function(c){return c.id;}).indexOf(cdSelected);if(focusIndex<0)focusIndex=0;focusIndex=(focusIndex+(action==='cd-focus-prev'?-1:1)+focusCues.length)%focusCues.length;cdSelected=focusCues[focusIndex].id;}cdDialogRender();}else if(action==='cd-inspect'){cdSelected=b.getAttribute('data-cue');cdDetailOnly=window.matchMedia('(max-width:760px)').matches;cdDialogRender();if(cdDetailOnly){var body=document.getElementById('cd-dialog-body');body.scrollTop=0;var detail=body.querySelector('.cd-cue-detail');if(detail)detail.focus({preventScroll:true});}}else if(action==='cd-back'){cdDetailOnly=false;cdDialogRender();var item=document.querySelector('#cd-dialog [data-cue="'+cdSelected+'"]');if(item)item.focus({preventScroll:true});}else if(action==='cd-filter'){cdFilter=b.getAttribute('data-filter');cdDetailOnly=false;cdDialogRender();}else if(action==='cd-compact'){cdCompact=!cdCompact;cdDialogRender();}else if(action==='cd-fit'){cdFits[String(state.settings.coinTicker)]=b.getAttribute('data-fit')==='1';render();}else if(action==='cd-dots'){cdDots=!cdDots;render();}},true);
   document.addEventListener('close',function(e){if(e.target.id==='cd-dialog'){var el=cdAnchor&&cdAnchor.isConnected?cdAnchor:document.querySelector('.cd-strip button');if(!el)el=document.getElementById('triage-search');if(el)el.focus({preventScroll:true});}},true);
 
@@ -12003,7 +11721,6 @@
         "</div>" +
         gateStampHtml(t) +
         (t.notes ? '<p class="trade-notes">' + esc(t.notes) + "</p>" : "") +
-        renderMFEPanel(t) +
         '<div class="row trade-actions">' +
           '<button class="btn secondary" type="button" data-action="edit" data-id="' + t.id + '">Edit</button>' +
           '<button class="btn danger" type="button" data-action="delete" data-id="' + t.id + '">Delete</button>' +
@@ -12124,92 +11841,14 @@
   }
 
   function weeklyStructureHtml(){
-    var t = state.market || {};
-    var price = t.price || 0;
-    /* HARD-LOCK-1 · Previous-week levels are never fetched, so the old code
-       invented them as price ±5% and still printed a BULLISH/BEARISH BIAS.
-       Without real levels there is no bias to show. */
-    if (!(Number(t.prevWeekHigh) > 0) || !(Number(t.prevWeekLow) > 0) || !(price > 0)) {
-      return '<div style="padding:8px 0;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
-        '<span style="font-size:12px;font-weight:700;color:#e8eefc;">Weekly Structure</span>' +
-        '<span style="background:#3a4356;color:#c7d2e0;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;">BIAS UNAVAILABLE</span></div>' +
-        '<p style="font-size:12px;color:#8b949e;margin:0;">Previous-week high/low are not in the fetched data, so no weekly bias is calculated. Fetching prices does not invent them.</p></div>';
-    }
-    var prevWeekHigh = Number(t.prevWeekHigh);
-    var prevWeekLow = Number(t.prevWeekLow);
-    var midpoint = (prevWeekHigh + prevWeekLow) / 2;
-    var weeklyOpen = Number(t.weeklyOpen) > 0 ? Number(t.weeklyOpen) : price;
-    var mondayHigh = t.mondayHigh || (price * 1.02);
-    var mondayLow = t.mondayLow || (price * 0.98);
-    
-    var distFromHigh = prevWeekHigh > 0 ? ((prevWeekHigh - price) / prevWeekHigh) * 100 : 0;
-    var distFromMid = midpoint > 0 ? ((price - midpoint) / midpoint) * 100 : 0;
-    var distFromLow = prevWeekLow > 0 ? ((price - prevWeekLow) / prevWeekLow) * 100 : 0;
-    
-    var belowMidpoint = price < midpoint;
-    var bias = belowMidpoint ? 'BEARISH BIAS' : 'BULLISH BIAS';
-    var biasColor = belowMidpoint ? '#f85149' : '#3fb950';
-    
-    var html = '<div style="padding:8px 0;">';
-    
-    // Header with bias
-    html += '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">';
-    html += '<span style="font-size:12px;font-weight:700;color:#e8eefc;">Weekly Structure</span>';
-    html += '<span style="background:' + biasColor + ';color:#000;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;">' + bias + '</span>';
-    html += '</div>';
-    
-    // PRE WEEK HIGH / MIDPOINT / PRE WEEK LOW
-    html += '<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">';
-    html += '<div style="text-align:center;">';
-    html += '<div style="font-size:10px;color:#8b949e;margin-bottom:4px;">PRE WEEK HIGH</div>';
-    html += '<div style="font-size:14px;font-weight:700;color:#e8eefc;">' + priceGbp(prevWeekHigh, 5) + '</div>';
-    html += '<div style="font-size:10px;color:#f85149;">-' + num(distFromHigh, 1) + '% from here</div>';
-    html += '</div>';
-    html += '<div style="text-align:center;">';
-    html += '<div style="font-size:10px;color:#8b949e;margin-bottom:4px;">MIDPOINT (EQUILIBRIUM)</div>';
-    html += '<div style="font-size:14px;font-weight:700;color:#3d7dff;">' + priceGbp(midpoint, 5) + '</div>';
-    html += '<div style="font-size:10px;color:' + (distFromMid >= 0 ? '#3fb950' : '#f85149') + ';">' + (distFromMid >= 0 ? '+' : '') + num(distFromMid, 1) + '% from here</div>';
-    html += '</div>';
-    html += '<div style="text-align:center;">';
-    html += '<div style="font-size:10px;color:#8b949e;margin-bottom:4px;">PRE WEEK LOW</div>';
-    html += '<div style="font-size:14px;font-weight:700;color:#e8eefc;">' + priceGbp(prevWeekLow, 5) + '</div>';
-    html += '<div style="font-size:10px;color:#3fb950;">+' + num(distFromLow, 1) + '% from here</div>';
-    html += '</div>';
-    html += '</div>';
-    
-    // Midpoint level indicator
-    html += '<div style="background:#161b22;border-radius:6px;padding:8px;margin-bottom:12px;">';
-    html += '<div style="font-size:10px;color:#8b949e;margin-bottom:4px;">WEEKLY OPEN (MON 00:00)</div>';
-    html += '<div style="font-size:13px;font-weight:600;color:#e8eefc;">' + priceGbp(weeklyOpen, 5) + '</div>';
-    if (price < weeklyOpen) {
-      html += '<div style="display:inline-block;background:#f85149;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;margin-top:4px;">▼ Below Open</div>';
-    } else {
-      html += '<div style="display:inline-block;background:#3fb950;color:#fff;padding:2px 6px;border-radius:4px;font-size:10px;margin-top:4px;">▲ Above Open</div>';
-    }
-    html += '</div>';
-    
-    // Bias explanation
-    if (belowMidpoint) {
-      html += '<div style="background:rgba(248,81,73,0.1);border-left:3px solid #f85149;padding:8px;margin-bottom:12px;">';
-      html += '<div style="font-size:11px;font-weight:600;color:#f85149;margin-bottom:4px;">⚠ Below Midpoint — Bearish Bias</div>';
-      html += '<div style="font-size:10px;color:#8b949e;">Price trading below previous week\'s midpoint (' + priceGbp(midpoint, 5) + '). Watch for retest of previous week\'s low (' + priceGbp(prevWeekLow, 5) + ').</div>';
-      html += '</div>';
-    } else {
-      html += '<div style="background:rgba(63,185,80,0.1);border-left:3px solid #3fb950;padding:8px;margin-bottom:12px;">';
-      html += '<div style="font-size:11px;font-weight:600;color:#3fb950;margin-bottom:4px;">✓ Above Midpoint — Bullish Bias</div>';
-      html += '<div style="font-size:10px;color:#8b949e;">Price trading above previous week\'s midpoint (' + priceGbp(midpoint, 5) + '). Watch for retest of previous week\'s high (' + priceGbp(prevWeekHigh, 5) + ').</div>';
-      html += '</div>';
-    }
-    
-    // Monday Range
-    html += '<div style="background:#161b22;border-radius:6px;padding:8px;">';
-    html += '<div style="font-size:10px;color:#8b949e;margin-bottom:4px;">Monday Range</div>';
-    html += '<div style="font-size:12px;font-weight:600;color:#e8eefc;">' + priceGbp(mondayHigh, 5) + ' – ' + priceGbp(mondayLow, 5) + '</div>';
-    html += '<div style="font-size:10px;color:#8b949e;margin-top:4px;">Watch for sweeps of Monday\'s range during London/NY sessions. Often establishes true weekly direction.</div>';
-    html += '</div>';
-    
-    html += '</div>';
-    return html;
+    /* HONESTY-1 · previous-week high/low, weekly open and Monday range are
+       never fetched. The old branch only ran if synced leftovers carried
+       prevWeek fields, and then invented Monday's range as price ±2% and
+       the weekly open as the current price. No levels, no bias. */
+    return '<div style="padding:8px 0;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">' +
+      '<span style="font-size:12px;font-weight:700;color:#e8eefc;">Weekly Structure</span>' +
+      '<span style="background:#3a4356;color:#c7d2e0;padding:2px 8px;border-radius:4px;font-size:10px;font-weight:700;">BIAS UNAVAILABLE</span></div>' +
+      '<p style="font-size:12px;color:#8b949e;margin:0;">Previous-week high/low are not in the fetched data, so no weekly bias is calculated. Fetching prices does not invent them.</p></div>';
   }
 
   var repairScenarioMoves=[15,5,-10];
@@ -12276,9 +11915,7 @@
     // POLISH-1 · accordion sections (was tabs + horizontal swipe, all open).
     // First section open by default; headers are native buttons with a
     // summary value, so a collapsed section still tells you its headline.
-    var weeklySummary = (Number(state.market.prevWeekHigh) > 0 && Number(state.market.prevWeekLow) > 0 && Number(state.market.price) > 0)
-      ? (Number(state.market.price) < (Number(state.market.prevWeekHigh) + Number(state.market.prevWeekLow)) / 2 ? 'Bearish bias' : 'Bullish bias')
-      : 'Bias unavailable';
+    var weeklySummary = 'Bias unavailable';   /* HONESTY-1: weekly levels are never fetched */
     var derivSummary = /Positioning unavailable/.test(derivTab) ? 'Unavailable' : 'Funding · open interest';
     var predSummary = /Fresh quote required/.test(predictionTab) ? 'Fresh quote needed' : 'Evidence first';
     var climateSummary = f.fresh && f.fresh.kind === 'sample' ? 'Sample data' : (f.fresh && f.fresh.stale ? 'Stale data' : 'Hourly structure');
@@ -12317,6 +11954,7 @@
     var hourClass = hour.rsi == null ? "MIXED" : hour.rsi >= 70 ? "OVERBOUGHT" : "MIXED";
     var n = state.closes.length;
     var start = Math.max(0, n - 16);
+    var sampleCloses = marketFreshness().kind === "sample";
     var closesHtml = state.closes.slice(start).map(function (c, i) {
       var idx = start + i;
       return field("Day " + (idx + 1) + (idx === n - 1 ? " (latest)" : ""), "close." + idx, c);
@@ -12329,8 +11967,8 @@
       '<button class="btn" data-action="fetch-closes"' + (busy ? " disabled" : "") + ">" + (busy ? "Fetching…" : "Fetch live closes") + "</button></div></div>" +
       coinSwitch() +
       (errorMsg ? '<p class="toast-error">' + esc(errorMsg) + "</p>" : "") +
-      '<div class="grid two"><section class="card"><h3>Daily closes (£)</h3><div class="cluster"><div class="cluster-tag">Edit last 16 of ' + n + "</div><div class=\"cluster-row cols-4\">" + closesHtml + "</div></div></section>" +
-      '<section class="card"><h3>Indicators</h3><div class="results">' +
+      '<div class="grid two"><section class="card"><h3>Daily closes (£)' + (sampleCloses ? ' · SAMPLE — not fetched' : '') + '</h3><div class="cluster"><div class="cluster-tag">Edit last 16 of ' + n + "</div><div class=\"cluster-row cols-4\">" + closesHtml + "</div></div></section>" +
+      '<section class="card"><h3>Indicators' + (sampleCloses ? ' · from sample closes' : '') + '</h3><div class="results">' +
         teach("trsi", result("RSI(14)", out.rsi == null ? "—" : num(out.rsi, 1)), true) +
         teach("tsma", result("SMA(7)", out.sma7 == null ? "—" : priceNum(out.sma7, 4)) +
           result("SMA(14)", out.sma14 == null ? "—" : priceNum(out.sma14, 4)) +
@@ -13170,8 +12808,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Honesty cleanup (v9.3)",
+          "<p class=\"update-when\">Latest. Labels made true — verdict gates and sizing unchanged.</p>" +
+          "<p>Scout's trend badge now reads <b>each coin's own daily closes</b>, not the open coin's, and a cached Scout verdict can no longer outlive its freshness, session or closes. The <b>past-BUY / turn / deep-dip odds</b> now say they are an <b>in-sample table with no stop and no fees</b> wherever they appear. Dead weekly-bias and MFE/MAE panels are gone (nothing was ever fetched to fill them, and synced leftovers could invent a Monday range), the grey cone no longer claims to lean, refresh copy says <b>one coin at a time</b> because that is what the queue does, and Refresh-this-coin during a run now tells you instead of doing nothing silently. The backdrop EMA shows its <b>real currency</b> (Coinbase USD when that is the pair), sample closes/changes are labelled or withheld instead of rendering as a tape, the DIP tag needs fresh evidence, and about 600 lines of shadowed duplicate Scout code plus the unreachable watchlist sheet are deleted.</p>", true) +
         manualSec("25 Dec 2026 — Stop data loss (v9.2)",
-          "<p class=\"update-when\">Latest. Safety fixes — verdict gates and sizing unchanged.</p>" +
+          "<p class=\"update-when\">Previous pass. Safety fixes — verdict gates and sizing unchanged.</p>" +
           "<p><b>Reset sample data</b> now clears this device only, as it always promised: it no longer pushes defaults over your account copy, and Sync now brings the kept copy back. A <b>removed Scout coin stays removed</b> across devices and refreshes instead of resurrecting. A <b>failed or empty refresh keeps your last good evidence</b> and its real timestamp instead of stamping it fresh. Journal <b>Cancel truly cancels</b> your edits. Damaged local data is <b>quarantined</b> instead of overwritten, <b>Restore backup</b> sits beside Backup JSON in More, and a stale device can no longer overwrite a newer copy from another device.</p>", true) +
         manualSec("25 Dec 2026 — Money safety (v9.1)",
           "<p class=\"update-when\">Previous pass. Sizing and journal maths — verdict gates unchanged.</p>" +
@@ -13267,7 +12908,7 @@
           "<p>SC1 answers the other half of the question: Scout listed a coin as Improving and Market met it with a yellow Timing tile. The list had no entry-position word at all — its fourth column is about candles, and on a phone that column is hidden — so a row could only ever read as \"go and look at this\". Each row now carries the Timing gate’s own word (near high, upper half, hour warm, tide down, cheaper half, not checked) read off the candles that row already holds, and the 24h column — now headed \u201c24h / vs mid\u201d — shows how far the price sits from today’s mid, e.g. +3.4%. Where a coin has no hourly candles yet it says \u201cnot checked\u201d rather than guessing, and a figure is dropped if a quote and its own candles disagree by more than a quarter. Measured on a twelve-coin list: rows 47px become 58px, the page grows 19px, the list box stays 430px and scrolls, and clipped cells fall from 20 to 18. Nothing was fetched to fill any of this in, no control changed size, and the five gate functions are byte-for-byte what they were. Scout’s Library sheet had the LOOK/WAIT word at 8px and the build stamp at 8px; both are at the 11px floor now, and the floor was measured on a populated list this time instead of an empty one.</p>" +
           "<p>Gates, the account lock, sizing, Journal, sync, your fixed Entry and the guarded Review/Apply pair are untouched.</p>", false) +
         manualSec("CD1 — Clean Sizer / Market + cue deck","<p>One existing verdict, four cue groups, a read-only 24-instrument panel and on-demand training. Sizer prioritises the ticket; Market prioritises the chart. Fit market excludes out-of-range ticket levels from chart scaling and explicitly lists them. Include levels restores them. No new gate engine, simulated inputs or order actions.</p>",true) +
-        manualSec("P1 — Connected planning · Scout S2 retained", "<p>Timeframe labels, full blocker explanations, source/freshness context and complete hourly proposals with explicit Review / Apply. Missing evidence withholds the proposal; no partial Dip Plan Set buttons. Existing gates, sizing, journal and observation-only continuation are unchanged.</p><p>Scout S2 retains all-saved / filtered / single-coin queues, two concurrent operations, pause/resume, cancel and retry. See Manual → P1 for the full rules and limitations.</p>",true) +
+        manualSec("P1 — Connected planning · Scout S2 retained", "<p>Timeframe labels, full blocker explanations, source/freshness context and complete hourly proposals with explicit Review / Apply. Missing evidence withholds the proposal; no partial Dip Plan Set buttons. Existing gates, sizing, journal and observation-only continuation are unchanged.</p><p>Scout S2 retains all-saved / filtered / single-coin queues, one coin refreshing at a time, pause/resume, cancel and retry. See Manual → P1 for the full rules and limitations.</p>",true) +
         manualSec("12 Sep 2026 — Scout Strip · Grotesk · moods",
           "<p class=\"update-when\">Latest. Scout Scan Strip layout.</p>" +
           "<ul>" +
@@ -13860,14 +13501,42 @@
     try{state.hourly=book.hourly||[];state.hourlyVolumes=book.hourlyVolumes||[];state.hourlyAts=book.hourlyAts||[];return computeTape(m,closes);}
     finally{state.hourly=sH;state.hourlyVolumes=sV;state.hourlyAts=sA;}
   }
+  /* HONESTY-1 · the readiness cache key must cover everything the verdict
+     reads. It used to omit the session beyond halt/bank, the closes/hourly
+     VALUES (length + last only), fees/caps and freshness itself, so a
+     cached BUY could survive going stale, a day-cap change or new closes
+     for up to an hour. Hash the series/trades so the key stays short. */
+  function scoutHashSig(values){
+    var h=5381,str=Array.isArray(values)?values.join(','):String(values==null?'':values);
+    for(var i=0;i<str.length;i++)h=((h<<5)+h+str.charCodeAt(i))|0;
+    return (h>>>0).toString(36)+':'+str.length;
+  }
+  function scoutReadyCacheKey(row,session){
+    var book=(row&&row.book)||{},m=book.market||{},ticket=book.sizer||{},st=state.settings||{};
+    var closes=book.closes||[],hourly=book.hourly||[],meta=m.dailyMeta||{};
+    var fresh=bookFreshness(book);
+    var tradesSig=scoutHashSig((state.trades||[]).map(function(t){
+      return [t.id,t.date,t.closedAt,t.exit,t.entry,t.stop,t.units,t.sizeGbp,t.side,t.feeKind,t.coin].join(':');
+    }));
+    var sessSig=session?[session.day,session.halt?'halt':'',session.haltProfit?'bank':'',session.netPl,
+      session.leftLoss,session.streak,session.wins,session.losses,session.openCount].join(':'):'';
+    return [row&&row.pair&&row.pair.ticker,m.lastFetchedAt,m.quoteAt,m.evidenceAt,m.price,m.high24h,m.low24h,
+      m.change24h,m.change7d,m.change14d,m.change30d,m.atr14,m.atrHourly,m.atrDataVersion,m.scoutPeekStatus,
+      meta.ats&&meta.ats.length,meta.ats&&meta.ats[meta.ats.length-1],meta.highs&&meta.highs[meta.highs.length-1],
+      m.swing4h&&m.swing4h.barAt,m.swing4h&&m.swing4h.count,m.hourlyFeed&&m.hourlyFeed.barAt,m.hourlyFeed&&m.hourlyFeed.status,
+      ticket.entry,ticket.stop,ticket.target,ticket.setup,ticket.limitKind,
+      closes.length,scoutHashSig(closes),hourly.length,scoutHashSig(hourly),
+      scoutHashSig(book.hourlyVolumes||[]),(book.hourlyAts||[]).slice(-1)[0],
+      fresh.kind,fresh.stale?'stale':'fresh',todayISO(),new Date().toISOString().slice(0,13),
+      sessSig,tradesSig,alreadyInWhy()?'in':'flat',openRiskGbp(),previewFlatOn()?'p':'',
+      st.minRr,st.capitalGbp,st.riskPct,st.slipAllowPct,st.buyFeePct,st.sellFeePct,st.makerFeePct,st.takerFeePct,
+      st.stopAfterLosses,st.dailyLossCapPct,st.dailyLossGbp,st.profitTargetPct,st.dailyProfitGbp,
+      st.turnEntry?'te':'',st.turnSkip?'ts':'',st.volumeRule||''].join('|');
+  }
   function scoutReadiness(row,session){
     var book=(row&&row.book)||{},m=book.market||{},ticket=book.sizer||{};
     var closes=book.closes||[];
-    var key=[row&&row.pair&&row.pair.ticker,m.lastFetchedAt,m.price,m.high24h,m.low24h,m.change24h,m.atr14,m.atrHourly,
-             ticket.entry,ticket.stop,ticket.target,closes.length,(book.hourly||[]).length,(book.hourly||[]).slice(-1)[0],m.swing4h&&m.swing4h.barAt,
-             session&&session.halt?'halt':'',session&&session.haltProfit?'bank':'',
-             state.settings.minRr,state.settings.capitalGbp,state.settings.riskPct,state.settings.slipAllowPct,
-             alreadyInWhy()?'in':'flat',previewFlatOn()?'p':'',state.settings.turnEntry?'te':'',state.settings.turnSkip?'ts':'',new Date().toISOString().slice(0,13)].join('|');   /* TURN-ENTRY-1 */
+    var key=scoutReadyCacheKey(row,session);
     if(READY_CACHE[key])return READY_CACHE[key];
     var res={state:'nodata',groups:{ticket:'none',timing:'none',account:'none',plan:'none'},pass:0,judged:0,
              rows:[],why:'',planJudged:false,title:''};
@@ -14093,6 +13762,10 @@
      b = [hit%, loss%, avg%, typical dip%, 1-in-10 dip%, typical days to hit, % that filled every part],
      r = random times [hit%, avg%], c = per coin [BUYs, all-at-once hit% for each target × wait]. */
   var NS_ODDS={"meta":{"from":"11 May 2026","n":1559,"nr":2000,"coins":37,"to":"24 Sep 2026"},"b":[[50,45,-0.5,-3.3,-9.2,0.8,100],[55,37,-0.26,-2.1,-8.1,0.8,66],[55,37,-0.23,-2.5,-7.5,0.8,54],[55,37,-0.2,-2.9,-7.1,0.8,43],[55,38,-0.2,-3.1,-6.7,0.8,34],[53,41,-0.22,-3.3,-6.1,0.8,25],[52,43,-0.24,-3.3,-6.7,0.8,18],[51,44,-0.26,-3.3,-7.4,0.8,13],[58,34,-0.18,-2.1,-7,0.8,41],[57,34,-0.12,-2.5,-5.7,0.8,23],[56,37,-0.14,-2.9,-5.7,0.8,13],[55,38,-0.13,-3.1,-6.1,0.8,8],[53,40,-0.14,-3.3,-6.1,0.8,4],[52,42,-0.16,-3.3,-6.7,0.8,2],[51,44,-0.18,-3.3,-7.4,0.8,1],[55,41,-0.46,-3.5,-10.2,0.8,100],[60,34,-0.24,-2.3,-9.1,0.8,67],[61,33,-0.18,-2.6,-8.5,1,56],[61,33,-0.16,-3,-8,1,46],[60,35,-0.17,-3.3,-7.6,1,37],[58,37,-0.21,-3.5,-7.1,1,28],[57,38,-0.23,-3.5,-6.9,0.8,22],[56,39,-0.26,-3.5,-7.7,0.8,16],[63,30,-0.16,-2.2,-7.9,1,43],[63,31,-0.1,-2.6,-6.8,1,26],[62,32,-0.12,-3,-6,1,15],[60,34,-0.11,-3.3,-6.8,1,10],[58,36,-0.12,-3.5,-6.9,1,6],[57,38,-0.15,-3.5,-6.9,1,3],[56,39,-0.17,-3.5,-7.7,0.8,2],[58,39,-0.5,-3.7,-11.1,1,100],[64,33,-0.28,-2.4,-9.9,1,68],[64,31,-0.22,-2.7,-9.4,1,57],[65,31,-0.18,-3.1,-8.9,1,48],[64,32,-0.2,-3.4,-8.5,1,40],[63,34,-0.25,-3.6,-8,1,31],[61,35,-0.27,-3.7,-7.4,1,24],[60,37,-0.29,-3.7,-7.8,1,19],[67,29,-0.19,-2.3,-8.9,1,46],[67,29,-0.15,-2.7,-7.9,1,28],[66,29,-0.15,-3.1,-6.9,1,18],[65,31,-0.13,-3.4,-7.1,1.2,13],[63,33,-0.15,-3.6,-7.7,1,8],[61,35,-0.17,-3.7,-7.4,1,4],[60,37,-0.19,-3.7,-7.8,1,3],[61,36,-0.56,-3.8,-12.2,1,100],[67,30,-0.31,-2.5,-10.9,1,68],[67,29,-0.27,-2.7,-10.3,1,58],[68,29,-0.22,-3.2,-9.9,1.2,49],[68,30,-0.22,-3.4,-9.6,1.2,41],[66,31,-0.25,-3.7,-9.1,1.2,34],[65,32,-0.29,-3.8,-8.7,1.2,27],[63,34,-0.32,-3.8,-8.3,1,22],[70,27,-0.21,-2.3,-9.9,1,46],[70,26,-0.16,-2.7,-8.7,1.2,31],[69,27,-0.18,-3.2,-7.8,1.2,20],[68,29,-0.15,-3.4,-7.4,1.2,14],[67,30,-0.14,-3.7,-8.2,1.2,10],[65,32,-0.17,-3.8,-8.4,1.2,6],[63,34,-0.2,-3.8,-8.3,1,3],[65,34,-0.57,-3.9,-13.1,1.2,100],[70,28,-0.33,-2.5,-11.7,1.2,68],[70,27,-0.3,-2.7,-11.1,1.2,58],[71,27,-0.24,-3.2,-10.7,1.2,49],[71,27,-0.24,-3.5,-10.3,1.2,42],[70,28,-0.27,-3.7,-9.9,1.2,37],[69,29,-0.28,-3.9,-9.6,1.2,30],[67,31,-0.31,-3.9,-9.2,1.2,25],[73,25,-0.23,-2.4,-10.5,1.2,47],[74,24,-0.19,-2.7,-9.5,1.2,33],[73,25,-0.18,-3.2,-8.6,1.2,22],[72,26,-0.17,-3.5,-7.8,1.3,16],[71,27,-0.14,-3.7,-8.6,1.3,12],[69,29,-0.16,-3.9,-8.9,1.2,8],[67,31,-0.19,-3.9,-9.2,1.2,4],[66,33,-0.64,-3.9,-13.8,1.2,100],[71,28,-0.39,-2.5,-12.3,1.2,68],[72,27,-0.38,-2.7,-11.9,1.2,58],[73,26,-0.32,-3.2,-11.4,1.2,50],[72,26,-0.33,-3.5,-11.1,1.3,43],[72,27,-0.33,-3.8,-10.7,1.3,38],[71,27,-0.32,-3.9,-10.2,1.3,31],[70,29,-0.34,-3.9,-9.9,1.2,27],[75,24,-0.29,-2.4,-11.3,1.2,47],[75,23,-0.26,-2.7,-10.4,1.2,34],[75,24,-0.23,-3.2,-9.4,1.3,24],[73,25,-0.22,-3.5,-8.7,1.3,18],[73,25,-0.18,-3.8,-8.8,1.3,13],[72,27,-0.17,-3.9,-9.2,1.3,9],[70,28,-0.21,-3.9,-9.7,1.3,5],[69,30,-0.43,-4,-14.3,1.2,100],[73,25,-0.2,-2.5,-12.9,1.2,68],[74,25,-0.22,-2.7,-12.5,1.2,58],[75,24,-0.21,-3.2,-12,1.3,50],[74,24,-0.22,-3.5,-11.6,1.3,43],[74,24,-0.21,-3.8,-11.4,1.3,38],[73,25,-0.19,-3.9,-10.8,1.3,32],[72,27,-0.22,-4,-10.4,1.3,28],[76,22,-0.16,-2.4,-11.8,1.2,47],[77,21,-0.15,-2.7,-11,1.3,34],[77,22,-0.14,-3.2,-9.9,1.3,24],[76,23,-0.14,-3.5,-9.1,1.3,19],[75,23,-0.07,-3.8,-8.9,1.3,15],[74,24,-0.06,-3.9,-9.6,1.3,10],[73,26,-0.1,-4,-10.1,1.3,6],[71,28,-0.27,-4,-14.4,1.3,100],[75,23,-0.04,-2.5,-13.1,1.2,68],[76,23,-0.1,-2.7,-12.7,1.3,58],[76,23,-0.1,-3.2,-12.2,1.3,50],[76,23,-0.1,-3.5,-11.8,1.3,43],[76,22,-0.09,-3.8,-11.6,1.3,38],[76,23,-0.06,-3.9,-11,1.3,33],[75,24,-0.06,-4,-10.6,1.3,28],[78,21,-0.05,-2.4,-12,1.2,47],[79,20,-0.05,-2.7,-11.1,1.3,35],[78,20,-0.03,-3.2,-10.1,1.3,25],[78,21,-0.03,-3.5,-9.4,1.5,19],[78,21,0.03,-3.8,-9,1.5,16],[77,22,0.03,-3.9,-9.8,1.5,11],[75,23,0.02,-4,-10.3,1.5,7],[73,26,-0.1,-4,-14.6,1.3,100],[77,22,0.09,-2.5,-13.2,1.2,68],[77,21,0.03,-2.7,-12.8,1.3,58],[78,21,0.02,-3.2,-12.3,1.3,50],[78,21,0.01,-3.5,-11.9,1.5,44],[78,21,0.03,-3.8,-11.7,1.5,39],[77,21,0.05,-3.9,-11.1,1.5,33],[77,22,0.03,-4,-10.7,1.5,29],[79,19,0.08,-2.4,-12.1,1.3,47],[80,18,0.06,-2.7,-11.3,1.3,35],[80,19,0.05,-3.2,-10.2,1.5,25],[80,19,0.06,-3.5,-9.4,1.5,20],[79,19,0.13,-3.8,-9,1.5,16],[79,19,0.12,-3.9,-9.9,1.5,11],[78,21,0.09,-4,-10.3,1.5,8],[74,25,-0.02,-4,-14.7,1.3,100],[78,20,0.17,-2.5,-13.5,1.3,68],[78,20,0.09,-2.7,-13.1,1.3,58],[80,19,0.11,-3.2,-12.6,1.5,50],[79,19,0.1,-3.5,-12.3,1.5,44],[80,19,0.1,-3.8,-11.8,1.5,39],[79,20,0.1,-3.9,-11.3,1.5,33],[78,21,0.09,-4,-10.8,1.5,30],[81,18,0.15,-2.4,-12.3,1.3,47],[81,17,0.13,-2.7,-11.5,1.5,35],[81,17,0.11,-3.2,-10.4,1.5,25],[81,18,0.12,-3.5,-9.7,1.5,21],[81,17,0.19,-3.8,-9.1,1.7,17],[80,18,0.17,-3.9,-10,1.7,11],[79,20,0.14,-4,-10.5,1.7,8],[75,24,0.02,-4,-15.1,1.5,100],[80,20,0.21,-2.5,-13.7,1.3,68],[80,19,0.13,-2.7,-13.3,1.3,58],[81,18,0.13,-3.2,-12.8,1.5,50],[80,18,0.12,-3.5,-12.4,1.5,44],[81,18,0.12,-3.8,-12,1.5,39],[80,19,0.12,-3.9,-11.5,1.7,34],[79,20,0.1,-4,-11,1.7,30],[82,17,0.19,-2.4,-12.7,1.3,47],[82,16,0.15,-2.7,-11.8,1.5,35],[83,16,0.12,-3.2,-10.8,1.5,26],[82,17,0.14,-3.5,-9.8,1.7,22],[83,16,0.2,-3.8,-9.1,1.7,18],[82,18,0.19,-3.9,-10.1,1.7,12],[80,19,0.14,-4,-10.7,1.7,8],[77,23,0.17,-4,-15.3,1.5,100],[81,19,0.34,-2.5,-13.7,1.3,68],[81,19,0.25,-2.7,-13.4,1.5,58],[82,18,0.25,-3.2,-12.9,1.5,50],[82,18,0.25,-3.5,-12.5,1.5,44],[82,18,0.24,-3.8,-12.1,1.7,39],[81,18,0.24,-3.9,-11.5,1.7,34],[81,18,0.23,-4,-11,1.7,30],[83,16,0.3,-2.4,-12.7,1.3,47],[84,16,0.27,-2.7,-11.8,1.5,35],[84,15,0.24,-3.2,-10.8,1.5,26],[84,16,0.26,-3.5,-9.9,1.7,22],[84,16,0.31,-3.8,-9.1,1.7,18],[83,16,0.29,-3.9,-10.2,1.7,12],[82,17,0.24,-4,-10.7,1.7,8],[39,53,-0.69,-3.8,-9.6,1,100],[45,44,-0.32,-2.5,-8.6,1,71],[44,44,-0.29,-2.7,-8.1,1,59],[43,45,-0.29,-3.2,-7.6,1,48],[42,46,-0.29,-3.4,-7.1,1,38],[41,49,-0.35,-3.7,-6.7,1,28],[40,51,-0.36,-3.7,-6.8,1,20],[40,52,-0.35,-3.8,-7.5,1,15],[47,39,-0.18,-2.4,-7.5,1,46],[46,42,-0.19,-2.7,-6.6,1,26],[44,44,-0.19,-3.2,-5.9,1,14],[42,46,-0.2,-3.4,-6.6,1,9],[41,49,-0.23,-3.7,-6.7,1,5],[40,51,-0.24,-3.7,-6.8,1,2],[40,52,-0.24,-3.8,-7.5,1,1],[44,49,-0.63,-4.2,-10.7,1.2,100],[50,41,-0.28,-2.9,-9.6,1.2,73],[50,40,-0.25,-2.8,-9.1,1.2,63],[50,40,-0.24,-3.3,-8.6,1.2,52],[49,42,-0.24,-3.7,-8.2,1.2,43],[47,44,-0.31,-4,-7.7,1.2,33],[46,46,-0.33,-4.2,-7.3,1.2,25],[46,47,-0.32,-4.2,-7.7,1.2,19],[54,36,-0.13,-2.5,-8.4,1.2,49],[52,38,-0.17,-2.8,-7.7,1.2,31],[51,39,-0.17,-3.3,-6.7,1.2,18],[49,42,-0.16,-3.7,-7.1,1.2,12],[47,44,-0.19,-4,-7.3,1.2,7],[46,46,-0.21,-4.2,-7.2,1.2,4],[46,47,-0.21,-4.2,-7.7,1.2,2],[48,46,-0.65,-4.6,-11.7,1.3,100],[54,39,-0.29,-3.2,-10.5,1.2,74],[55,38,-0.24,-2.9,-10.1,1.3,64],[54,38,-0.24,-3.4,-9.7,1.3,55],[53,39,-0.24,-3.9,-9.3,1.3,46],[52,41,-0.32,-4.3,-8.9,1.3,36],[51,42,-0.35,-4.4,-8.4,1.3,28],[50,44,-0.35,-4.5,-7.9,1.3,22],[58,34,-0.14,-2.7,-9.5,1.2,52],[57,35,-0.17,-2.9,-8.6,1.3,34],[55,36,-0.18,-3.4,-7.7,1.3,21],[53,38,-0.16,-3.9,-7.4,1.3,15],[52,41,-0.2,-4.3,-8,1.3,9],[51,42,-0.21,-4.4,-8.2,1.3,5],[50,44,-0.22,-4.5,-7.9,1.3,3],[52,44,-0.72,-4.8,-12.8,1.3,100],[58,37,-0.38,-3.3,-11.5,1.3,74],[58,37,-0.35,-2.9,-11.1,1.3,65],[58,36,-0.3,-3.5,-10.7,1.5,57],[58,37,-0.3,-4,-10.2,1.5,48],[56,38,-0.36,-4.4,-9.8,1.5,40],[55,39,-0.37,-4.7,-9.4,1.5,32],[54,41,-0.38,-4.7,-8.9,1.5,26],[61,33,-0.19,-2.7,-10.4,1.3,53],[60,33,-0.24,-2.9,-9.6,1.5,38],[60,34,-0.21,-3.5,-8.7,1.5,24],[58,36,-0.21,-4,-7.7,1.5,17],[56,37,-0.21,-4.4,-8.5,1.5,12],[56,39,-0.22,-4.7,-8.9,1.5,7],[54,41,-0.24,-4.7,-8.9,1.5,4],[56,41,-0.71,-4.9,-13.7,1.5,100],[61,35,-0.41,-3.4,-12.5,1.3,74],[62,34,-0.36,-3.1,-12.2,1.5,66],[62,34,-0.33,-3.6,-11.7,1.7,57],[62,34,-0.31,-4.1,-11.2,1.8,50],[61,36,-0.35,-4.5,-10.8,1.8,43],[59,36,-0.37,-4.7,-10.3,1.8,35],[59,37,-0.36,-4.8,-9.8,1.8,29],[65,32,-0.23,-2.7,-11.4,1.5,53],[64,32,-0.25,-3,-10.7,1.5,40],[64,32,-0.24,-3.6,-9.7,1.8,27],[62,33,-0.22,-4.1,-8.8,1.8,19],[61,35,-0.2,-4.5,-8.8,1.8,14],[60,36,-0.21,-4.7,-9.4,1.8,9],[59,37,-0.23,-4.8,-9.7,1.8,5],[58,40,-0.75,-5.2,-14.4,1.8,100],[63,35,-0.46,-3.5,-13.1,1.5,74],[64,34,-0.42,-3.2,-12.7,1.5,66],[64,34,-0.38,-3.7,-12.3,1.8,58],[64,34,-0.36,-4.2,-11.9,1.8,51],[62,34,-0.4,-4.6,-11.6,2,45],[62,35,-0.39,-4.8,-11.1,1.8,38],[61,35,-0.36,-5.1,-10.6,1.8,32],[67,31,-0.29,-2.8,-12.1,1.5,54],[66,30,-0.32,-3.1,-11.3,1.7,41],[66,31,-0.27,-3.7,-10.4,1.8,29],[65,32,-0.24,-4.2,-9.5,2,22],[63,33,-0.23,-4.6,-9,2,16],[63,34,-0.2,-4.8,-9.8,2,11],[62,35,-0.22,-5.1,-10.3,1.8,6],[61,37,-0.5,-5.2,-14.8,1.8,100],[66,32,-0.26,-3.6,-13.6,1.7,74],[66,31,-0.24,-3.2,-13.2,1.7,66],[66,31,-0.2,-3.7,-12.7,1.8,58],[66,31,-0.22,-4.2,-12.4,2,52],[65,31,-0.24,-4.7,-12,2,46],[65,32,-0.24,-4.9,-11.5,2,39],[64,33,-0.21,-5.1,-10.9,2,33],[69,28,-0.12,-2.8,-12.5,1.7,54],[68,28,-0.19,-3.2,-11.8,1.8,42],[68,29,-0.12,-3.7,-10.8,2,30],[67,30,-0.13,-4.2,-9.9,2,23],[66,30,-0.1,-4.7,-9.1,2.2,18],[65,31,-0.08,-4.9,-10,2.2,12],[65,32,-0.09,-5.1,-10.6,2.2,8],[63,35,-0.35,-5.4,-15.2,2,100],[68,30,-0.08,-3.6,-13.7,1.7,74],[68,29,-0.07,-3.2,-13.3,1.8,66],[69,29,-0.07,-3.7,-13,2,58],[68,29,-0.1,-4.2,-12.7,2,52],[68,29,-0.13,-4.7,-12.3,2.2,46],[67,30,-0.12,-5,-11.8,2.2,39],[67,30,-0.08,-5.3,-11.3,2.2,33],[71,27,0.04,-2.8,-12.7,1.8,54],[71,26,-0.04,-3.2,-11.9,2,42],[71,27,-0.01,-3.7,-11,2,30],[70,27,-0.01,-4.2,-10.3,2.2,24],[69,28,0,-4.7,-9.3,2.3,19],[68,29,0.02,-5,-10.1,2.2,13],[68,29,0.02,-5.3,-10.8,2.3,9],[65,33,-0.15,-5.4,-15.5,2.2,100],[70,28,0.1,-3.6,-14,1.8,74],[70,27,0.1,-3.2,-13.6,2,66],[70,27,0.08,-3.7,-13.2,2,58],[70,27,0.05,-4.2,-13,2.2,52],[70,27,0.03,-4.7,-12.6,2.3,47],[69,28,0.03,-5.1,-12.1,2.3,40],[69,28,0.06,-5.3,-11.5,2.3,34],[73,25,0.17,-2.8,-12.9,1.8,54],[73,25,0.1,-3.2,-12.2,2,43],[72,25,0.1,-3.7,-11.3,2.2,31],[72,25,0.11,-4.2,-10.5,2.2,25],[71,26,0.13,-4.7,-9.6,2.3,19],[70,26,0.15,-5.1,-10.2,2.3,13],[70,27,0.12,-5.3,-10.8,2.3,9],[67,31,-0.01,-5.4,-15.8,2.3,100],[71,26,0.2,-3.6,-14.3,1.8,74],[72,25,0.22,-3.3,-13.8,2,66],[72,25,0.19,-3.7,-13.5,2.2,58],[72,25,0.16,-4.2,-13.3,2.3,52],[72,25,0.13,-4.7,-12.9,2.3,47],[71,26,0.12,-5.1,-12.4,2.3,40],[71,27,0.15,-5.3,-11.8,2.3,35],[74,23,0.28,-2.8,-13.1,1.8,54],[74,23,0.19,-3.2,-12.4,2.2,43],[74,23,0.19,-3.7,-11.5,2.2,32],[74,23,0.19,-4.2,-10.8,2.3,26],[73,23,0.21,-4.7,-10,2.5,20],[73,24,0.23,-5.1,-10.2,2.5,14],[72,25,0.21,-5.3,-10.9,2.5,9],[69,30,0.06,-5.4,-16.3,2.3,100],[73,25,0.25,-3.6,-14.8,2,74],[73,24,0.28,-3.3,-14.2,2.2,66],[74,24,0.25,-3.7,-14,2.2,58],[74,24,0.22,-4.2,-13.8,2.3,52],[74,24,0.19,-4.7,-13.3,2.5,47],[72,25,0.17,-5.1,-12.8,2.5,41],[73,25,0.19,-5.4,-12.3,2.5,35],[76,22,0.32,-2.8,-13.3,2,54],[76,22,0.24,-3.2,-12.8,2.2,43],[75,22,0.24,-3.7,-11.9,2.3,32],[76,22,0.21,-4.2,-11.3,2.5,27],[75,22,0.25,-4.7,-10.4,2.7,21],[74,24,0.25,-5.1,-10.3,2.7,14],[74,24,0.23,-5.4,-11,2.7,10],[70,29,0.22,-5.4,-16.4,2.3,100],[74,24,0.4,-3.6,-14.9,2.2,74],[75,24,0.4,-3.3,-14.4,2.2,66],[75,23,0.39,-3.7,-14,2.3,59],[75,23,0.33,-4.2,-13.9,2.3,52],[75,24,0.31,-4.7,-13.4,2.5,47],[74,24,0.29,-5.1,-12.9,2.7,41],[74,24,0.32,-5.4,-12.5,2.7,36],[77,22,0.45,-2.8,-13.5,2,54],[77,21,0.35,-3.2,-13,2.2,43],[77,21,0.36,-3.7,-12.1,2.3,32],[77,21,0.34,-4.2,-11.4,2.5,27],[77,21,0.38,-4.7,-10.5,2.8,21],[76,22,0.38,-5.1,-10.5,2.8,15],[75,22,0.34,-5.4,-11.1,2.8,10],[30,58,-0.83,-4.1,-9.8,1.2,100],[34,50,-0.52,-3,-8.9,1.2,75],[34,49,-0.43,-2.8,-8.3,1.2,63],[34,50,-0.39,-3.3,-7.8,1.2,52],[33,52,-0.39,-3.6,-7.4,1.2,41],[32,54,-0.42,-4,-6.8,1.2,30],[31,56,-0.44,-4,-6.8,1.2,22],[31,57,-0.44,-4.1,-7.5,1.2,16],[36,45,-0.32,-2.5,-7.8,1.2,50],[35,46,-0.29,-2.8,-6.8,1.2,29],[34,49,-0.27,-3.3,-6,1.2,16],[33,51,-0.25,-3.6,-6.7,1.2,9],[32,54,-0.28,-4,-6.8,1.2,5],[31,55,-0.29,-4,-6.8,1.2,2],[31,57,-0.3,-4.1,-7.5,1.2,1],[36,55,-0.82,-4.6,-11,1.3,100],[40,48,-0.51,-3.5,-10.1,1.3,77],[40,47,-0.4,-3,-9.4,1.3,67],[39,47,-0.38,-3.5,-8.9,1.3,57],[38,49,-0.38,-4,-8.6,1.5,46],[37,50,-0.4,-4.3,-8.1,1.3,35],[37,52,-0.43,-4.5,-7.7,1.3,27],[36,53,-0.43,-4.6,-7.8,1.3,21],[42,43,-0.31,-2.7,-9,1.3,55],[42,44,-0.25,-3,-8,1.3,34],[40,46,-0.26,-3.5,-7,1.3,20],[39,48,-0.23,-4,-7.2,1.5,13],[38,50,-0.25,-4.3,-7.4,1.3,7],[37,52,-0.28,-4.5,-7.5,1.3,4],[36,53,-0.28,-4.6,-7.8,1.3,2],[40,52,-0.85,-5,-12,1.5,100],[44,46,-0.53,-3.8,-11,1.5,79],[45,44,-0.39,-3.3,-10.5,1.5,69],[45,44,-0.37,-3.6,-10.1,1.7,61],[44,45,-0.39,-4.2,-9.7,1.7,51],[42,47,-0.41,-4.6,-9.1,1.7,41],[42,48,-0.45,-4.8,-8.7,1.7,32],[42,50,-0.44,-5,-8.2,1.7,25],[47,41,-0.29,-2.9,-10.1,1.5,59],[47,41,-0.23,-3.2,-9,1.7,39],[45,43,-0.26,-3.6,-8.1,1.7,24],[44,45,-0.24,-4.2,-7.4,1.7,16],[43,46,-0.25,-4.6,-8.2,1.7,10],[42,48,-0.29,-4.8,-8.4,1.7,5],[42,50,-0.29,-5,-8.2,1.7,3],[44,50,-0.93,-5.5,-13.1,1.8,100],[48,44,-0.61,-4.1,-12.1,1.7,79],[49,43,-0.49,-3.6,-11.5,1.7,71],[48,43,-0.47,-3.8,-11.1,1.8,62],[47,44,-0.47,-4.3,-10.7,1.8,54],[47,44,-0.44,-4.8,-10.2,1.8,45],[46,46,-0.48,-5.1,-9.7,1.8,36],[45,47,-0.47,-5.4,-9.3,1.8,30],[51,40,-0.38,-3,-11.1,1.7,60],[51,39,-0.28,-3.4,-9.9,1.8,43],[49,41,-0.32,-3.8,-9.2,1.8,28],[48,42,-0.29,-4.3,-8.3,2,20],[47,43,-0.26,-4.8,-8.6,2,13],[46,45,-0.29,-5.1,-9.1,2,8],[45,47,-0.3,-5.4,-9.2,1.8,4],[47,47,-0.93,-5.8,-14,2,100],[52,42,-0.61,-4.5,-13,2,79],[52,41,-0.52,-3.9,-12.5,2,71],[52,41,-0.51,-3.9,-12,2,63],[52,41,-0.48,-4.4,-11.6,2.2,56],[51,42,-0.43,-4.9,-11.2,2.2,49],[50,43,-0.49,-5.4,-10.7,2.2,40],[50,44,-0.49,-5.7,-10.2,2.2,33],[55,39,-0.42,-3.2,-12,2,61],[55,38,-0.3,-3.5,-11,2,46],[54,39,-0.36,-3.9,-10.1,2.2,32],[53,40,-0.29,-4.4,-9.2,2.2,23],[52,41,-0.25,-4.9,-8.9,2.2,16],[51,42,-0.29,-5.4,-9.8,2.2,10],[50,44,-0.31,-5.7,-9.9,2.2,6],[50,45,-0.94,-6,-14.6,2.2,100],[54,41,-0.65,-4.7,-13.6,2,79],[55,40,-0.59,-4.2,-13.2,2.2,72],[55,40,-0.54,-3.9,-12.7,2.2,65],[54,40,-0.52,-4.5,-12.4,2.3,57],[54,39,-0.46,-5,-11.9,2.3,51],[53,40,-0.49,-5.6,-11.4,2.3,43],[52,41,-0.48,-5.8,-10.9,2.3,36],[57,38,-0.46,-3.4,-12.7,2,62],[57,36,-0.36,-3.7,-11.8,2.2,48],[57,37,-0.38,-3.9,-10.8,2.3,34],[56,38,-0.3,-4.5,-9.8,2.3,26],[54,38,-0.27,-5,-9.1,2.3,18],[53,39,-0.27,-5.6,-10,2.3,12],[53,41,-0.3,-5.8,-10.6,2.3,7],[53,43,-0.66,-6.1,-15.2,2.3,100],[57,38,-0.42,-4.8,-14.2,2.2,79],[58,37,-0.38,-4.2,-13.7,2.3,72],[57,37,-0.34,-3.9,-13.2,2.3,65],[57,37,-0.32,-4.6,-12.9,2.5,58],[57,37,-0.27,-5.1,-12.4,2.7,52],[56,38,-0.3,-5.6,-11.9,2.7,44],[56,39,-0.29,-5.9,-11.4,2.7,37],[60,35,-0.28,-3.6,-13.2,2.2,62],[61,33,-0.2,-3.7,-12.2,2.3,49],[60,35,-0.22,-3.9,-11.4,2.5,35],[58,36,-0.16,-4.6,-10.4,2.7,27],[57,35,-0.12,-5.1,-9.4,2.7,20],[57,37,-0.13,-5.6,-10.2,2.8,14],[56,38,-0.15,-5.9,-10.8,2.7,9],[55,41,-0.48,-6.2,-16,2.7,100],[59,36,-0.26,-4.9,-14.7,2.3,79],[60,35,-0.21,-4.4,-14.2,2.5,72],[60,35,-0.17,-3.9,-13.7,2.7,65],[60,34,-0.17,-4.6,-13.6,2.8,58],[60,35,-0.13,-5.2,-13.1,2.8,52],[59,35,-0.16,-5.7,-12.6,2.8,44],[59,36,-0.15,-6,-12.1,2.8,38],[62,33,-0.1,-3.7,-13.6,2.3,63],[63,32,-0.05,-3.8,-12.7,2.5,49],[62,32,-0.07,-3.9,-11.9,2.8,36],[62,32,-0.01,-4.6,-10.9,2.8,29],[61,33,0.01,-5.2,-10.2,3,22],[60,34,-0.01,-5.7,-10.3,3,15],[59,35,-0.02,-6,-11,3,10],[58,38,-0.23,-6.3,-16.1,2.8,100],[62,34,-0.04,-5,-15.1,2.5,80],[63,33,0.01,-4.4,-14.6,2.7,72],[63,33,0.04,-4,-14.1,2.8,65],[63,32,0.03,-4.6,-13.8,3,59],[62,32,0.05,-5.2,-13.3,3,53],[62,33,0.01,-5.8,-12.9,3,45],[62,33,0.03,-6,-12.5,3,39],[65,31,0.09,-3.7,-14.1,2.5,63],[65,30,0.12,-3.8,-13.1,2.7,50],[65,30,0.1,-4,-12.3,3,37],[65,30,0.16,-4.6,-11.3,3,30],[64,31,0.17,-5.2,-10.4,3.2,22],[63,31,0.13,-5.8,-10.5,3.2,15],[62,32,0.12,-6,-11.1,3.2,10],[60,36,-0.04,-6.4,-16.3,3,100],[64,32,0.13,-5,-15.2,2.7,80],[65,31,0.18,-4.4,-14.8,2.8,72],[65,30,0.19,-4,-14.4,3,65],[65,30,0.2,-4.6,-13.9,3,59],[65,31,0.21,-5.2,-13.4,3.3,53],[64,31,0.15,-5.8,-13,3.3,46],[64,32,0.18,-6.1,-12.5,3.3,40],[66,29,0.24,-3.7,-14.3,2.7,63],[67,28,0.28,-3.8,-13.2,2.8,50],[67,28,0.23,-4,-12.4,3,38],[67,27,0.29,-4.6,-11.5,3.2,31],[66,28,0.29,-5.2,-10.5,3.3,23],[65,30,0.23,-5.8,-10.5,3.3,16],[65,30,0.25,-6.1,-11.2,3.5,11],[62,35,0.05,-6.5,-16.7,3.2,100],[66,31,0.21,-5,-15.7,2.8,80],[67,30,0.25,-4.5,-15.1,3,72],[67,29,0.29,-4,-14.7,3.2,65],[67,29,0.29,-4.6,-14.3,3.2,59],[67,29,0.29,-5.2,-13.7,3.5,53],[66,30,0.22,-5.8,-13.5,3.5,47],[66,30,0.25,-6.2,-12.9,3.5,40],[69,28,0.34,-3.9,-14.7,2.8,63],[69,26,0.35,-3.8,-13.7,3,50],[69,26,0.31,-4,-12.8,3.2,38],[69,26,0.36,-4.6,-11.8,3.3,32],[69,27,0.35,-5.2,-10.8,3.7,24],[68,29,0.29,-5.8,-10.6,3.7,16],[67,29,0.29,-6.2,-11.3,3.7,11],[64,34,0.24,-6.5,-16.8,3.3,100],[67,30,0.39,-5,-15.9,3,80],[68,29,0.42,-4.5,-15.3,3.2,72],[69,28,0.46,-4,-14.9,3.2,65],[69,28,0.44,-4.6,-14.4,3.3,59],[69,28,0.45,-5.2,-13.9,3.7,53],[68,29,0.37,-5.9,-13.6,3.7,47],[68,28,0.41,-6.2,-13.1,3.7,41],[70,27,0.5,-3.9,-14.7,3,63],[71,26,0.5,-3.9,-13.8,3.2,50],[71,25,0.46,-4,-12.8,3.3,39],[71,25,0.5,-4.6,-12,3.5,32],[71,26,0.51,-5.2,-11,3.8,24],[69,26,0.43,-5.9,-10.6,3.8,17],[69,27,0.42,-6.2,-11.4,3.8,12],[24,61,-0.95,-4.3,-9.9,1.3,100],[26,53,-0.64,-3.3,-8.9,1.3,77],[26,52,-0.53,-2.9,-8.4,1.2,65],[25,53,-0.5,-3.4,-7.9,1.3,54],[25,55,-0.49,-3.8,-7.5,1.3,42],[24,57,-0.49,-4.1,-7,1.3,31],[24,58,-0.5,-4.2,-6.8,1.3,23],[24,59,-0.5,-4.3,-7.5,1.3,17],[27,49,-0.44,-2.7,-7.9,1.3,53],[27,50,-0.36,-2.9,-7,1.3,31],[26,52,-0.34,-3.4,-6,1.3,17],[25,55,-0.32,-3.8,-6.8,1.3,10],[24,57,-0.33,-4.1,-6.9,1.3,5],[24,58,-0.34,-4.2,-6.8,1.3,2],[24,59,-0.34,-4.3,-7.5,1.3,1],[29,58,-0.94,-4.8,-11.1,1.5,100],[31,52,-0.64,-3.7,-10.2,1.5,80],[32,51,-0.5,-3.2,-9.7,1.5,70],[31,50,-0.46,-3.6,-9.2,1.5,59],[30,52,-0.47,-4.1,-8.8,1.5,48],[30,54,-0.47,-4.5,-8.3,1.5,37],[30,55,-0.48,-4.7,-7.8,1.5,29],[30,56,-0.48,-4.8,-7.8,1.5,22],[33,47,-0.42,-2.9,-9.2,1.5,59],[33,48,-0.33,-3.2,-8.3,1.5,37],[32,49,-0.31,-3.6,-7.3,1.5,21],[31,52,-0.29,-4.1,-7.2,1.5,14],[30,53,-0.29,-4.5,-7.7,1.5,8],[30,55,-0.31,-4.7,-7.8,1.5,4],[30,56,-0.32,-4.8,-7.8,1.5,2],[34,56,-0.95,-5.3,-12.1,1.8,100],[37,50,-0.63,-4.2,-11.2,1.8,82],[38,48,-0.49,-3.7,-10.7,1.8,73],[37,48,-0.45,-3.7,-10.3,2,64],[36,49,-0.46,-4.3,-9.8,2,54],[35,50,-0.46,-4.8,-9.3,2,43],[35,52,-0.48,-5,-8.8,2,34],[35,53,-0.48,-5.2,-8.3,2,27],[38,46,-0.4,-3.2,-10.3,1.8,63],[38,45,-0.32,-3.5,-9.3,1.8,42],[37,46,-0.29,-3.7,-8.3,2,26],[36,48,-0.28,-4.3,-7.5,2,17],[35,50,-0.28,-4.8,-8.3,2,11],[35,52,-0.3,-5,-8.6,2,6],[35,53,-0.31,-5.2,-8.3,2,3],[37,54,-1.06,-5.8,-13.4,2.2,100],[40,49,-0.72,-4.7,-12.4,2.2,83],[41,48,-0.6,-4.2,-12,2.2,75],[41,47,-0.54,-3.9,-11.5,2.3,66],[40,48,-0.57,-4.4,-11,2.2,57],[39,49,-0.54,-4.9,-10.5,2.2,48],[39,50,-0.54,-5.4,-10,2.2,38],[39,51,-0.53,-5.7,-9.5,2.2,32],[43,45,-0.49,-3.7,-11.5,2.2,65],[42,44,-0.4,-3.7,-10.6,2.2,47],[42,45,-0.34,-3.9,-9.6,2.3,31],[40,47,-0.33,-4.4,-8.6,2.3,22],[39,48,-0.31,-4.9,-8.7,2.2,14],[39,49,-0.32,-5.4,-9.2,2.2,8],[39,51,-0.34,-5.7,-9.5,2.2,4],[41,51,-1.04,-6.1,-14.1,2.5,100],[44,47,-0.73,-5,-13.2,2.3,83],[45,45,-0.6,-4.5,-12.7,2.3,75],[45,45,-0.54,-4,-12.2,2.7,67],[45,46,-0.55,-4.6,-11.8,2.7,60],[44,46,-0.5,-5.1,-11.4,2.7,52],[43,47,-0.53,-5.7,-10.9,2.7,43],[43,48,-0.52,-5.9,-10.4,2.7,35],[47,43,-0.5,-4,-12.2,2.5,66],[47,42,-0.39,-3.9,-11.3,2.5,50],[47,42,-0.33,-4,-10.3,2.7,34],[46,44,-0.31,-4.6,-9.4,2.7,25],[45,45,-0.28,-5.1,-8.9,2.7,17],[44,46,-0.31,-5.7,-9.8,2.7,11],[43,48,-0.33,-5.9,-10.2,2.7,6],[44,50,-1.01,-6.5,-14.7,2.7,100],[47,45,-0.71,-5.3,-13.8,2.7,83],[48,44,-0.6,-4.7,-13.4,2.7,76],[48,44,-0.54,-4.2,-12.8,2.8,69],[48,44,-0.57,-4.7,-12.5,2.8,61],[47,44,-0.5,-5.2,-12,3,54],[46,45,-0.52,-5.8,-11.5,2.8,46],[46,45,-0.49,-6.1,-11,3,38],[49,43,-0.51,-4.2,-12.8,2.7,67],[50,41,-0.39,-4,-11.9,2.7,52],[50,41,-0.33,-4.2,-10.9,3,37],[49,42,-0.33,-4.7,-10,3,28],[47,42,-0.27,-5.2,-9.1,3,19],[47,43,-0.29,-5.8,-10,3,13],[46,45,-0.31,-6.1,-10.7,3,7],[46,47,-0.7,-6.6,-15.5,3,100],[50,42,-0.44,-5.5,-14.4,2.8,83],[51,42,-0.34,-5,-14,2.8,76],[51,41,-0.28,-4.6,-13.5,3.2,69],[51,42,-0.32,-4.7,-13.2,3.2,62],[50,41,-0.27,-5.3,-12.6,3.2,55],[50,42,-0.27,-5.9,-12.2,3.2,47],[50,43,-0.26,-6.2,-11.7,3.2,40],[52,40,-0.26,-4.4,-13.5,2.8,68],[53,38,-0.19,-4.1,-12.5,3,54],[53,38,-0.12,-4.4,-11.6,3.3,39],[52,40,-0.14,-4.7,-10.7,3.2,30],[51,40,-0.1,-5.3,-9.6,3.2,22],[50,41,-0.1,-5.9,-10.2,3.2,14],[50,42,-0.13,-6.2,-10.9,3.2,9],[49,45,-0.48,-6.7,-16.1,3.2,100],[53,41,-0.25,-5.5,-15.1,3.2,83],[54,39,-0.16,-5.1,-14.7,3.2,76],[54,39,-0.12,-4.6,-14.2,3.3,69],[54,38,-0.15,-4.8,-13.8,3.5,63],[53,39,-0.1,-5.4,-13.3,3.5,56],[53,39,-0.11,-6,-12.8,3.5,48],[53,40,-0.08,-6.3,-12.3,3.7,41],[55,38,-0.09,-4.5,-14.2,3.2,68],[56,36,-0.02,-4.2,-13.1,3.3,54],[57,36,0.04,-4.6,-12.2,3.5,40],[55,36,0.01,-4.8,-11.4,3.5,31],[55,37,0.07,-5.4,-10.4,3.7,23],[54,38,0.04,-6,-10.5,3.7,16],[54,39,0.02,-6.3,-11.1,3.7,10],[53,42,-0.22,-6.8,-16.4,3.7,100],[56,38,0,-5.6,-15.4,3.5,84],[56,37,0.06,-5.2,-14.9,3.3,76],[57,37,0.08,-4.7,-14.5,3.7,69],[56,37,0.06,-4.8,-14.1,3.7,63],[56,36,0.1,-5.4,-13.5,3.8,57],[56,37,0.06,-6,-13.2,3.7,49],[56,37,0.09,-6.5,-12.7,3.8,42],[58,36,0.12,-4.6,-14.5,3.5,68],[58,34,0.19,-4.2,-13.4,3.5,55],[59,34,0.2,-4.6,-12.5,3.8,41],[58,34,0.2,-4.8,-11.6,3.7,33],[58,35,0.24,-5.4,-10.6,3.8,24],[57,35,0.17,-6,-10.5,3.8,16],[57,36,0.16,-6.5,-11.2,3.8,11],[55,40,0.02,-6.9,-16.4,3.8,100],[58,36,0.19,-5.7,-15.5,3.7,84],[58,35,0.26,-5.2,-15.1,3.5,76],[59,34,0.27,-4.8,-14.7,3.8,70],[59,35,0.24,-4.8,-14.2,3.8,63],[58,35,0.28,-5.5,-13.7,4,58],[59,35,0.25,-6.1,-13.3,4,49],[59,35,0.25,-6.6,-12.8,4,43],[60,33,0.31,-4.7,-14.7,3.7,68],[61,32,0.37,-4.2,-13.7,3.7,56],[62,32,0.35,-4.7,-12.7,4,42],[61,32,0.34,-4.8,-11.8,4,34],[60,32,0.36,-5.5,-10.8,4.2,25],[60,33,0.31,-6.1,-10.6,4.2,17],[60,34,0.29,-6.6,-11.3,4.2,11],[57,38,0.17,-7,-16.8,4,100],[60,35,0.32,-5.8,-16,3.8,84],[61,34,0.39,-5.3,-15.5,3.8,77],[62,33,0.4,-4.9,-15.1,4,70],[62,32,0.38,-4.8,-14.6,4.2,64],[61,33,0.41,-5.5,-14,4.2,58],[61,34,0.37,-6.1,-13.7,4.2,50],[61,33,0.38,-6.6,-13.1,4.3,43],[63,32,0.43,-4.7,-15,3.8,68],[63,31,0.49,-4.2,-14.1,3.8,56],[64,30,0.48,-4.7,-13.1,4.2,42],[63,30,0.45,-4.8,-12.3,4.3,35],[63,31,0.46,-5.5,-11.1,4.3,26],[62,32,0.4,-6.1,-10.6,4.3,18],[62,32,0.37,-6.6,-11.4,4.3,12],[60,37,0.42,-7.1,-17.1,4.3,100],[62,34,0.52,-5.9,-16.1,4,84],[63,32,0.6,-5.4,-15.5,3.8,77],[63,32,0.61,-4.9,-15.1,4.2,70],[64,31,0.59,-4.8,-14.7,4.3,64],[63,31,0.61,-5.5,-14.1,4.3,58],[63,31,0.57,-6.1,-13.8,4.3,51],[63,31,0.57,-6.6,-13.2,4.3,44],[64,31,0.62,-4.8,-15.1,4,68],[65,30,0.66,-4.3,-14.2,4,56],[65,28,0.66,-4.8,-13.2,4.3,43],[65,29,0.64,-4.8,-12.3,4.3,36],[65,28,0.65,-5.5,-11.2,4.5,27],[64,29,0.56,-6.1,-10.7,4.5,18],[64,30,0.54,-6.6,-11.5,4.5,12],[19,62,-0.98,-4.3,-9.9,1.3,100],[21,55,-0.67,-3.3,-9,1.3,78],[21,54,-0.57,-2.9,-8.5,1.3,66],[20,54,-0.5,-3.4,-8,1.3,55],[20,56,-0.5,-3.8,-7.5,1.3,43],[20,58,-0.5,-4.2,-7,1.3,32],[19,60,-0.52,-4.3,-6.8,1.3,23],[19,61,-0.52,-4.3,-7.5,1.3,17],[22,50,-0.45,-2.7,-8,1.3,54],[21,52,-0.39,-2.9,-7.1,1.3,31],[21,54,-0.35,-3.4,-6,1.3,17],[20,56,-0.33,-3.8,-6.8,1.5,10],[20,58,-0.33,-4.2,-6.9,1.3,5],[19,60,-0.35,-4.3,-6.8,1.3,3],[19,61,-0.35,-4.3,-7.5,1.3,1],[23,60,-0.99,-4.9,-11.3,1.7,100],[26,54,-0.65,-3.9,-10.3,1.7,81],[26,53,-0.54,-3.3,-9.8,1.8,72],[26,52,-0.48,-3.6,-9.3,1.8,61],[25,54,-0.47,-4.2,-8.9,1.8,50],[25,56,-0.48,-4.6,-8.4,1.7,38],[24,57,-0.52,-4.7,-8,1.7,29],[24,58,-0.51,-4.8,-7.8,1.7,22],[28,49,-0.42,-2.9,-9.4,1.7,60],[27,50,-0.35,-3.2,-8.3,1.8,38],[26,51,-0.33,-3.6,-7.4,1.8,22],[26,53,-0.29,-4.2,-7.2,1.8,14],[25,55,-0.29,-4.6,-7.9,1.7,8],[24,57,-0.34,-4.7,-7.9,1.7,4],[24,58,-0.34,-4.8,-7.8,1.7,2],[28,58,-1.02,-5.4,-12.2,2.2,100],[31,52,-0.66,-4.4,-11.3,2.2,84],[32,51,-0.54,-3.9,-10.8,2.3,75],[32,51,-0.46,-3.8,-10.4,2.3,66],[31,51,-0.46,-4.4,-9.9,2.3,55],[30,53,-0.48,-4.8,-9.4,2.2,44],[29,54,-0.53,-5.1,-8.9,2.2,35],[29,56,-0.51,-5.3,-8.4,2.2,28],[33,48,-0.41,-3.4,-10.4,2.2,65],[32,48,-0.35,-3.6,-9.4,2.3,44],[32,49,-0.31,-3.8,-8.4,2.3,28],[31,51,-0.27,-4.4,-7.5,2.3,18],[30,52,-0.27,-4.8,-8.4,2.3,11],[29,54,-0.33,-5.1,-8.7,2.2,6],[29,56,-0.33,-5.3,-8.4,2.2,3],[32,57,-1.1,-5.9,-13.5,2.5,100],[35,51,-0.74,-4.9,-12.6,2.3,85],[36,51,-0.62,-4.4,-12.2,2.7,77],[36,49,-0.53,-3.9,-11.6,2.7,68],[35,50,-0.53,-4.5,-11.2,2.7,59],[35,50,-0.51,-5,-10.7,2.7,50],[34,52,-0.56,-5.5,-10.2,2.7,39],[33,53,-0.54,-5.8,-9.7,2.7,33],[37,47,-0.48,-4,-11.6,2.5,68],[37,47,-0.41,-3.8,-10.8,2.7,49],[37,47,-0.34,-3.9,-9.7,2.7,32],[36,49,-0.28,-4.5,-8.8,2.7,22],[35,49,-0.26,-5,-8.7,2.7,14],[34,52,-0.33,-5.5,-9.2,2.7,9],[34,53,-0.34,-5.8,-9.6,2.7,4],[37,54,-1.01,-6.3,-14.3,3,100],[39,50,-0.7,-5.2,-13.3,2.8,85],[40,48,-0.57,-4.7,-12.9,2.8,78],[41,48,-0.49,-4.2,-12.4,3,69],[40,48,-0.47,-4.6,-11.9,3.2,61],[40,48,-0.44,-5.2,-11.5,3.2,54],[39,50,-0.51,-5.8,-11.1,3,44],[38,50,-0.48,-6,-10.5,3,37],[42,46,-0.44,-4.3,-12.4,2.8,69],[42,45,-0.34,-4,-11.5,3,53],[42,45,-0.29,-4.2,-10.5,3.2,36],[41,46,-0.24,-4.6,-9.5,3.2,26],[40,47,-0.2,-5.2,-8.9,3.2,18],[39,49,-0.29,-5.8,-9.8,3.2,11],[39,50,-0.3,-6,-10.3,3.2,6],[40,52,-0.94,-6.6,-15,3.2,100],[42,48,-0.66,-5.5,-14,3.2,85],[43,46,-0.53,-5.1,-13.6,3.2,79],[44,46,-0.45,-4.6,-13.1,3.3,71],[43,46,-0.47,-4.8,-12.7,3.3,63],[43,46,-0.42,-5.3,-12.2,3.3,56],[42,47,-0.49,-5.9,-11.7,3.3,47],[42,47,-0.45,-6.3,-11.2,3.3,40],[45,45,-0.41,-4.6,-13,3.2,70],[45,43,-0.33,-4.2,-12.2,3.3,55],[45,43,-0.25,-4.4,-11.1,3.5,39],[45,44,-0.22,-4.8,-10.3,3.5,29],[44,44,-0.19,-5.3,-9.2,3.3,20],[42,46,-0.25,-5.9,-10.1,3.3,13],[42,47,-0.27,-6.3,-10.8,3.3,7],[43,49,-0.59,-6.9,-15.6,3.7,100],[45,45,-0.35,-5.8,-14.7,3.3,86],[47,44,-0.22,-5.3,-14.2,3.5,79],[47,44,-0.17,-4.8,-13.7,3.7,72],[47,43,-0.18,-4.8,-13.4,3.7,64],[46,43,-0.15,-5.4,-12.9,3.7,57],[45,45,-0.2,-6,-12.3,3.7,49],[45,45,-0.18,-6.5,-11.8,3.7,42],[48,42,-0.14,-4.8,-13.8,3.5,71],[48,40,-0.07,-4.2,-12.8,3.7,57],[49,40,-0.01,-4.7,-11.8,3.7,41],[48,42,0,-4.8,-10.9,3.8,31],[47,41,0.03,-5.4,-9.9,3.7,23],[46,43,-0.04,-6,-10.3,3.8,15],[46,44,-0.07,-6.5,-11,3.8,9],[46,47,-0.31,-6.9,-16.2,4,100],[48,43,-0.13,-5.8,-15.2,3.7,86],[49,42,-0.02,-5.4,-14.8,3.7,79],[50,41,0.02,-4.9,-14.4,3.8,72],[50,40,0.01,-4.8,-13.9,4,65],[50,40,0.05,-5.5,-13.4,4.2,58],[49,42,0.01,-6.1,-12.9,4.2,50],[49,42,0.02,-6.5,-12.5,4.2,43],[50,40,0.04,-4.9,-14.4,3.7,71],[51,38,0.09,-4.3,-13.4,3.8,58],[52,38,0.16,-4.8,-12.4,4,42],[51,37,0.18,-4.8,-11.5,4,33],[51,38,0.22,-5.5,-10.5,4.2,24],[51,40,0.14,-6.1,-10.5,4.3,16],[50,41,0.11,-6.5,-11.2,4.2,10],[49,45,-0.02,-7.1,-16.4,4.3,100],[51,41,0.13,-6.1,-15.5,3.8,86],[53,40,0.22,-5.5,-15.1,4,79],[53,39,0.25,-5,-14.7,4.2,72],[52,39,0.22,-4.9,-14.2,4.2,65],[53,38,0.27,-5.5,-13.7,4.3,59],[52,39,0.22,-6.2,-13.3,4.5,51],[52,40,0.23,-6.6,-12.8,4.5,44],[54,38,0.27,-5,-14.7,4,71],[54,37,0.31,-4.3,-13.8,4.2,58],[55,36,0.36,-4.9,-12.7,4.3,43],[54,36,0.38,-4.9,-11.7,4.3,34],[54,36,0.41,-5.5,-10.7,4.3,25],[53,37,0.31,-6.2,-10.6,4.5,17],[53,38,0.26,-6.6,-11.3,4.5,11],[52,42,0.25,-7.3,-16.6,4.5,100],[54,38,0.37,-6.2,-15.7,4.2,86],[55,38,0.45,-5.7,-15.2,4.2,79],[55,36,0.46,-5.1,-14.7,4.3,72],[55,37,0.42,-4.9,-14.4,4.3,66],[55,36,0.48,-5.5,-13.9,4.5,60],[55,37,0.43,-6.2,-13.4,4.7,52],[55,37,0.44,-6.7,-12.8,4.7,45],[56,36,0.48,-5.1,-14.7,4.2,71],[57,35,0.52,-4.3,-13.8,4.3,59],[57,34,0.55,-4.9,-12.8,4.5,44],[57,33,0.56,-4.9,-11.8,4.5,36],[57,34,0.56,-5.5,-10.8,4.7,26],[56,35,0.46,-6.2,-10.6,4.8,18],[55,36,0.42,-6.7,-11.3,4.8,11],[54,41,0.42,-7.3,-16.9,4.8,100],[56,38,0.53,-6.3,-16.1,4.3,86],[57,36,0.59,-5.8,-15.5,4.3,79],[57,35,0.61,-5.3,-15.1,4.5,72],[57,35,0.58,-4.9,-14.7,4.7,66],[58,35,0.61,-5.6,-14.2,4.8,60],[57,36,0.58,-6.3,-13.7,5,52],[57,36,0.57,-6.8,-13.2,5,46],[58,35,0.63,-5.2,-15.1,4.3,71],[59,33,0.64,-4.4,-14.2,4.5,59],[59,32,0.69,-5,-13.2,4.7,44],[60,32,0.69,-4.9,-12.3,4.8,37],[59,33,0.66,-5.6,-11.2,5,27],[59,34,0.57,-6.3,-10.7,5.2,18],[58,34,0.51,-6.8,-11.5,5,12],[56,39,0.68,-7.5,-17.4,5,100],[59,36,0.79,-6.4,-16.5,4.7,86],[59,35,0.82,-5.9,-16,4.7,79],[59,34,0.83,-5.4,-15.4,4.7,72],[59,33,0.81,-4.9,-15.1,4.8,66],[59,33,0.83,-5.6,-14.7,5,60],[59,33,0.8,-6.3,-14.2,5.2,53],[59,33,0.79,-6.8,-13.5,5.2,46],[60,33,0.86,-5.3,-15.4,4.5,72],[61,32,0.85,-4.4,-14.5,4.7,59],[61,30,0.88,-5,-13.3,4.8,45],[61,30,0.87,-4.9,-12.6,5,37],[61,30,0.84,-5.6,-11.6,5.2,28],[61,31,0.75,-6.3,-10.7,5.3,19],[60,32,0.68,-6.8,-11.6,5.3,13],[16,63,-0.99,-4.4,-9.9,1.5,100],[17,55,-0.68,-3.4,-9,1.5,79],[17,55,-0.58,-2.9,-8.5,1.5,67],[17,55,-0.51,-3.4,-8,1.5,55],[17,57,-0.49,-3.9,-7.5,1.5,43],[17,59,-0.49,-4.2,-7,1.5,32],[16,60,-0.52,-4.3,-6.9,1.5,23],[16,61,-0.52,-4.4,-7.6,1.5,17],[18,51,-0.47,-2.7,-8,1.5,55],[18,53,-0.4,-2.9,-7.1,1.5,32],[17,54,-0.36,-3.4,-6,1.5,17],[17,57,-0.32,-3.9,-6.8,1.5,10],[17,58,-0.32,-4.2,-6.9,1.5,5],[16,60,-0.35,-4.3,-6.9,1.5,3],[16,61,-0.35,-4.4,-7.6,1.5,1],[20,61,-0.99,-4.9,-11.3,1.8,100],[22,55,-0.65,-3.9,-10.4,1.8,82],[22,54,-0.53,-3.4,-9.9,1.8,72],[22,53,-0.47,-3.7,-9.5,2,61],[22,55,-0.45,-4.2,-9,2,50],[21,56,-0.46,-4.6,-8.5,1.8,38],[21,58,-0.5,-4.8,-8,1.8,30],[20,59,-0.5,-4.9,-7.8,1.8,23],[23,50,-0.42,-2.9,-9.5,1.8,61],[23,51,-0.34,-3.3,-8.5,2,38],[22,52,-0.32,-3.7,-7.5,2,23],[22,54,-0.27,-4.2,-7.3,2,14],[21,56,-0.27,-4.6,-7.9,1.8,8],[21,58,-0.33,-4.8,-7.9,1.8,4],[20,59,-0.33,-4.9,-7.8,1.8,2],[24,60,-1.05,-5.5,-12.3,2.2,100],[26,54,-0.67,-4.5,-11.4,2.3,85],[27,53,-0.56,-4,-10.9,2.3,76],[27,52,-0.46,-3.8,-10.5,2.3,67],[27,53,-0.44,-4.4,-10,2.3,56],[26,54,-0.45,-4.9,-9.5,2.3,45],[25,56,-0.52,-5.2,-9,2.3,35],[25,57,-0.51,-5.4,-8.5,2.3,28],[28,50,-0.4,-3.5,-10.5,2.3,66],[28,49,-0.33,-3.6,-9.5,2.5,45],[27,51,-0.31,-3.8,-8.5,2.5,28],[27,52,-0.24,-4.4,-7.5,2.3,18],[26,54,-0.25,-4.9,-8.4,2.3,11],[25,56,-0.33,-5.2,-8.7,2.3,6],[25,57,-0.33,-5.4,-8.5,2.3,3],[28,58,-1.09,-6,-13.6,2.7,100],[30,54,-0.74,-5,-12.6,2.7,86],[31,52,-0.61,-4.5,-12.2,2.8,79],[31,51,-0.52,-4,-11.7,2.8,69],[31,52,-0.47,-4.6,-11.2,2.8,60],[30,52,-0.46,-5.1,-10.7,2.8,51],[29,53,-0.52,-5.6,-10.2,2.8,40],[29,55,-0.54,-5.8,-9.7,2.7,33],[32,49,-0.48,-4.1,-11.7,2.8,69],[32,48,-0.37,-3.9,-10.8,2.8,50],[31,48,-0.34,-4,-9.8,2.8,33],[31,50,-0.24,-4.6,-8.8,2.8,23],[31,51,-0.22,-5.1,-8.7,2.8,15],[29,53,-0.3,-5.6,-9.2,2.8,9],[29,55,-0.34,-5.8,-9.7,2.7,5],[32,56,-1,-6.4,-14.3,3.2,100],[35,52,-0.68,-5.4,-13.4,3.2,87],[35,50,-0.55,-4.9,-13,3.2,80],[35,50,-0.49,-4.4,-12.5,3.2,71],[36,50,-0.43,-4.7,-12,3.2,63],[35,50,-0.41,-5.2,-11.6,3.2,55],[34,51,-0.47,-5.8,-11.1,3.2,45],[33,52,-0.48,-6.1,-10.6,3.2,37],[37,48,-0.45,-4.4,-12.5,3.2,70],[37,47,-0.32,-4.1,-11.6,3.2,55],[36,47,-0.31,-4.3,-10.6,3.2,37],[36,48,-0.2,-4.7,-9.6,3.3,27],[35,49,-0.18,-5.2,-9,3.2,18],[35,51,-0.26,-5.8,-9.9,3.3,11],[34,52,-0.3,-6.1,-10.4,3.2,6],[35,54,-0.92,-6.8,-15,3.5,100],[38,50,-0.61,-5.7,-14.1,3.5,87],[39,49,-0.49,-5.3,-13.7,3.5,80],[39,48,-0.44,-4.8,-13.2,3.5,72],[39,48,-0.4,-4.8,-12.8,3.7,64],[39,48,-0.36,-5.4,-12.3,3.7,57],[38,49,-0.44,-6,-11.8,3.7,48],[37,49,-0.45,-6.4,-11.3,3.7,40],[40,47,-0.41,-4.8,-13.2,3.5,72],[40,45,-0.28,-4.2,-12.3,3.7,57],[40,45,-0.27,-4.6,-11.3,3.7,40],[40,46,-0.17,-4.8,-10.3,3.7,30],[39,46,-0.14,-5.4,-9.2,3.7,21],[38,47,-0.22,-6,-10.1,3.7,14],[37,49,-0.27,-6.4,-10.8,3.7,8],[39,51,-0.52,-7,-15.8,4,100],[41,47,-0.26,-5.9,-14.8,3.8,87],[42,46,-0.14,-5.5,-14.4,3.8,80],[43,45,-0.08,-5,-13.9,3.8,73],[43,45,-0.06,-4.8,-13.5,4,65],[42,44,-0.02,-5.5,-13,4.2,59],[42,46,-0.11,-6.1,-12.5,4.2,50],[41,47,-0.12,-6.5,-12,4.2,43],[43,44,-0.08,-5,-14,3.8,72],[44,41,0.04,-4.3,-13,3.8,58],[44,42,0.05,-4.8,-12,4,42],[44,43,0.11,-4.8,-11,4,32],[43,43,0.13,-5.5,-10,4.2,23],[42,44,0.02,-6.1,-10.3,4.2,16],[42,46,-0.03,-6.5,-11.1,4.2,9],[42,48,-0.2,-7.1,-16.4,4.3,100],[45,45,0.02,-6.2,-15.5,4.3,87],[45,44,0.1,-5.6,-15.1,4.2,80],[46,43,0.13,-5.1,-14.6,4.3,73],[46,41,0.15,-4.9,-14.1,4.3,66],[46,42,0.19,-5.5,-13.6,4.3,60],[45,43,0.1,-6.1,-13.2,4.5,51],[45,44,0.09,-6.6,-12.7,4.5,44],[46,42,0.14,-5.1,-14.6,4.2,73],[47,40,0.22,-4.4,-13.7,4.2,59],[48,40,0.23,-4.9,-12.7,4.3,43],[47,39,0.3,-4.9,-11.6,4.3,34],[47,40,0.32,-5.5,-10.6,4.5,25],[46,41,0.2,-6.1,-10.5,4.7,17],[46,43,0.16,-6.6,-11.3,4.7,11],[45,46,0.11,-7.3,-16.6,4.8,100],[48,43,0.32,-6.4,-15.7,4.5,87],[49,42,0.39,-5.8,-15.3,4.5,81],[49,41,0.4,-5.3,-14.9,4.5,74],[49,40,0.4,-4.9,-14.4,4.7,67],[49,40,0.43,-5.6,-13.9,4.8,61],[48,41,0.34,-6.2,-13.5,4.8,52],[48,41,0.32,-6.8,-13,4.8,45],[49,40,0.4,-5.3,-14.9,4.3,73],[50,39,0.46,-4.4,-14,4.5,60],[51,38,0.46,-5,-12.8,4.7,44],[50,37,0.53,-4.9,-11.8,4.7,35],[50,38,0.54,-5.6,-10.8,4.8,26],[49,39,0.39,-6.2,-10.6,5,17],[48,40,0.33,-6.8,-11.3,5,12],[48,43,0.41,-7.4,-16.7,5.2,100],[50,40,0.59,-6.5,-15.9,4.8,88],[51,39,0.65,-5.9,-15.4,4.8,81],[51,38,0.63,-5.4,-15,4.8,74],[51,38,0.62,-5,-14.5,4.8,67],[51,38,0.65,-5.6,-14,5,61],[51,38,0.58,-6.3,-13.6,5.3,53],[51,39,0.55,-6.9,-13.1,5.3,47],[52,38,0.64,-5.4,-15,4.7,73],[52,36,0.68,-4.4,-14.1,4.8,61],[53,35,0.67,-5.1,-13,4.8,46],[53,35,0.74,-5,-12,5,37],[53,35,0.72,-5.6,-11,5.2,27],[52,37,0.57,-6.3,-10.6,5.3,18],[52,38,0.5,-6.9,-11.5,5.5,12],[50,43,0.61,-7.5,-17.3,5.5,100],[53,39,0.76,-6.6,-16.4,5.2,88],[53,38,0.82,-6,-15.9,5,81],[54,37,0.8,-5.5,-15.4,5,74],[54,36,0.78,-5,-14.9,5.2,67],[54,36,0.8,-5.6,-14.5,5.3,62],[54,37,0.73,-6.3,-14,5.5,54],[53,37,0.7,-6.9,-13.5,5.7,47],[54,36,0.8,-5.5,-15.4,4.8,73],[55,35,0.83,-4.5,-14.5,5,61],[56,34,0.81,-5.2,-13.5,5.2,46],[55,33,0.87,-5,-12.4,5.3,38],[55,34,0.84,-5.6,-11.5,5.3,28],[55,36,0.69,-6.3,-10.7,5.7,19],[54,36,0.61,-6.9,-11.6,5.7,13],[52,41,0.89,-7.7,-17.6,5.7,100],[55,38,1.03,-6.7,-16.7,5.3,88],[56,36,1.08,-6.1,-16.2,5.3,81],[56,36,1.04,-5.6,-15.8,5.3,74],[56,35,1.02,-5.2,-15.3,5.3,68],[56,35,1.03,-5.7,-14.9,5.5,62],[56,35,0.96,-6.3,-14.4,5.8,55],[55,35,0.92,-7,-13.9,5.8,48],[57,36,1.05,-5.6,-15.8,5,74],[57,33,1.07,-4.6,-14.9,5.3,61],[57,32,1.03,-5.2,-13.9,5.3,47],[57,32,1.07,-5.2,-12.9,5.5,38],[57,32,1.02,-5.7,-11.9,5.7,29],[57,33,0.88,-6.3,-11,5.8,19],[56,34,0.78,-7,-11.7,6,13],[14,63,-0.99,-4.4,-10,1.7,100],[15,56,-0.68,-3.4,-9,1.5,79],[15,55,-0.58,-2.9,-8.5,1.7,67],[14,56,-0.51,-3.4,-8,1.7,55],[14,57,-0.47,-3.9,-7.5,1.7,43],[14,59,-0.49,-4.2,-7.1,1.7,32],[14,61,-0.53,-4.3,-6.9,1.7,24],[14,62,-0.53,-4.4,-7.6,1.7,17],[15,52,-0.46,-2.7,-8,1.7,55],[15,53,-0.37,-2.9,-7.1,1.7,32],[14,55,-0.36,-3.4,-6,1.7,17],[14,57,-0.31,-3.9,-6.8,1.7,10],[14,59,-0.33,-4.2,-6.9,1.7,5],[14,61,-0.36,-4.3,-6.9,1.7,3],[14,62,-0.36,-4.4,-7.6,1.7,1],[17,62,-1,-5,-11.4,2,100],[18,55,-0.65,-4,-10.4,1.8,83],[18,55,-0.54,-3.5,-9.9,1.8,73],[18,54,-0.46,-3.7,-9.5,2,62],[18,56,-0.42,-4.2,-9,2,51],[18,57,-0.45,-4.6,-8.6,2,39],[18,59,-0.5,-4.8,-8.1,2,30],[18,60,-0.5,-4.9,-7.9,2,23],[19,51,-0.41,-3,-9.5,2,62],[19,52,-0.33,-3.3,-8.5,2,39],[19,53,-0.31,-3.7,-7.5,2,23],[19,55,-0.26,-4.2,-7.3,2,14],[18,57,-0.27,-4.6,-7.9,2,8],[18,58,-0.33,-4.8,-7.9,2,4],[18,60,-0.33,-4.9,-7.9,2,2],[21,61,-1.03,-5.6,-12.3,2.3,100],[23,55,-0.66,-4.6,-11.4,2.3,86],[23,54,-0.53,-4.1,-10.9,2.3,77],[23,53,-0.45,-3.8,-10.5,2.5,67],[23,54,-0.42,-4.4,-10,2.5,56],[23,55,-0.42,-4.9,-9.5,2.5,46],[22,57,-0.49,-5.2,-9,2.5,36],[22,58,-0.48,-5.5,-8.5,2.5,29],[24,51,-0.4,-3.6,-10.5,2.5,67],[24,50,-0.28,-3.7,-9.5,2.5,45],[23,51,-0.27,-3.8,-8.5,2.5,29],[23,53,-0.23,-4.4,-7.5,2.5,18],[23,54,-0.23,-4.9,-8.4,2.5,11],[22,56,-0.3,-5.2,-8.7,2.5,6],[22,58,-0.31,-5.5,-8.5,2.5,3],[24,59,-1.06,-6.1,-13.6,2.7,100],[26,55,-0.7,-5,-12.7,2.8,87],[27,53,-0.58,-4.5,-12.2,2.8,79],[27,52,-0.47,-4,-11.7,3,70],[27,52,-0.43,-4.6,-11.2,3,61],[26,53,-0.43,-5.1,-10.8,2.8,52],[26,55,-0.48,-5.6,-10.3,2.8,41],[25,56,-0.51,-5.9,-9.8,2.8,34],[28,50,-0.43,-4.1,-11.7,2.8,70],[28,49,-0.31,-4,-10.8,3,51],[28,49,-0.3,-4,-9.8,3,34],[28,51,-0.22,-4.6,-8.8,3,23],[27,52,-0.2,-5.1,-8.7,3,15],[26,54,-0.28,-5.6,-9.3,2.8,9],[25,56,-0.32,-5.9,-9.7,2.8,5],[28,57,-0.94,-6.5,-14.3,3.2,100],[31,53,-0.61,-5.5,-13.4,3.2,88],[32,51,-0.49,-5.1,-13,3.5,80],[32,51,-0.41,-4.6,-12.5,3.7,72],[31,51,-0.37,-4.7,-12,3.5,64],[31,51,-0.36,-5.3,-11.6,3.3,56],[30,52,-0.42,-5.9,-11.1,3.5,45],[30,53,-0.44,-6.2,-10.6,3.3,38],[33,50,-0.37,-4.6,-12.5,3.5,71],[33,48,-0.25,-4.2,-11.6,3.5,55],[33,48,-0.25,-4.4,-10.6,3.7,38],[32,49,-0.17,-4.7,-9.6,3.7,27],[31,50,-0.15,-5.3,-9,3.5,18],[31,52,-0.24,-5.9,-9.9,3.5,11],[30,53,-0.27,-6.2,-10.4,3.3,6],[32,55,-0.85,-6.8,-15,3.8,100],[35,51,-0.53,-5.8,-14.1,3.7,88],[35,50,-0.41,-5.4,-13.7,3.8,81],[36,50,-0.34,-4.9,-13.2,3.8,73],[36,49,-0.3,-4.8,-12.8,3.8,66],[35,49,-0.29,-5.4,-12.3,3.8,58],[34,50,-0.37,-6,-11.8,3.8,49],[34,51,-0.39,-6.5,-11.3,3.8,41],[36,48,-0.3,-4.9,-13.2,3.8,73],[37,46,-0.2,-4.3,-12.3,3.8,58],[36,47,-0.2,-4.7,-11.4,4,41],[36,47,-0.1,-4.8,-10.4,4,30],[36,47,-0.09,-5.4,-9.3,4,21],[35,49,-0.19,-6,-10.1,4,14],[34,50,-0.23,-6.5,-10.9,3.8,8],[36,52,-0.41,-7.2,-15.8,4.3,100],[38,48,-0.14,-6.2,-14.9,4.2,88],[39,47,-0.04,-5.7,-14.4,4.3,81],[39,47,0.04,-5.2,-13.9,4.3,74],[39,46,0.06,-4.9,-13.5,4.3,67],[39,46,0.07,-5.5,-13,4.3,60],[38,47,-0.01,-6.1,-12.5,4.3,51],[38,48,-0.05,-6.6,-12.1,4.5,44],[40,45,0.08,-5.1,-14,4.3,74],[40,43,0.15,-4.3,-13,4.3,59],[40,44,0.13,-4.9,-12.1,4.3,43],[40,44,0.2,-4.9,-11,4.3,32],[40,44,0.21,-5.5,-10,4.3,24],[39,46,0.09,-6.1,-10.3,4.5,16],[38,47,0.02,-6.6,-11.1,4.5,10],[39,49,-0.08,-7.3,-16.4,4.8,100],[41,46,0.18,-6.3,-15.5,4.5,88],[42,45,0.25,-5.8,-15.1,4.7,81],[43,44,0.3,-5.3,-14.7,4.8,75],[43,42,0.31,-4.9,-14.2,4.8,67],[42,43,0.31,-5.6,-13.7,4.7,61],[42,44,0.21,-6.2,-13.3,4.8,52],[41,45,0.17,-6.7,-12.8,4.8,45],[44,43,0.34,-5.3,-14.7,4.7,74],[44,41,0.39,-4.4,-13.8,4.5,60],[44,42,0.34,-5,-12.8,4.8,45],[44,40,0.41,-4.9,-11.7,4.8,34],[43,41,0.42,-5.6,-10.7,4.8,26],[43,43,0.27,-6.2,-10.6,5,17],[42,44,0.2,-6.7,-11.3,5,11],[42,48,0.29,-7.4,-16.7,5.2,100],[44,44,0.51,-6.5,-15.9,5,89],[45,43,0.57,-6,-15.3,5,82],[46,42,0.61,-5.5,-14.9,5.2,75],[46,42,0.61,-5,-14.4,5.2,68],[46,41,0.61,-5.6,-13.9,5.2,62],[45,42,0.48,-6.3,-13.5,5.3,53],[44,43,0.43,-6.8,-13.1,5.3,46],[47,41,0.65,-5.4,-14.9,5,74],[47,40,0.68,-4.4,-14,5,61],[47,39,0.59,-5.1,-13,5.2,46],[47,38,0.68,-5,-11.9,5.2,36],[47,39,0.67,-5.6,-11,5.2,27],[46,41,0.49,-6.3,-10.6,5.3,18],[45,42,0.41,-6.8,-11.4,5.3,12],[45,45,0.61,-7.6,-16.8,5.7,100],[47,41,0.83,-6.7,-15.9,5.3,89],[48,40,0.87,-6.1,-15.4,5.5,82],[49,39,0.89,-5.6,-15,5.3,75],[49,39,0.88,-5.1,-14.5,5.5,68],[48,39,0.84,-5.7,-14,5.3,62],[47,40,0.74,-6.4,-13.6,5.5,54],[47,41,0.67,-6.9,-13.1,5.7,48],[49,39,0.93,-5.6,-15,5.3,74],[50,37,0.93,-4.5,-14.1,5.3,62],[50,36,0.82,-5.2,-13.1,5.3,47],[50,36,0.93,-5.1,-12.2,5.5,38],[50,36,0.87,-5.7,-11.1,5.5,28],[49,38,0.69,-6.4,-10.7,5.7,18],[48,39,0.59,-6.9,-11.5,5.8,12],[47,44,0.83,-7.7,-17.4,6,100],[50,41,1.04,-6.8,-16.5,5.7,89],[50,39,1.05,-6.2,-16,5.7,82],[51,38,1.07,-5.7,-15.6,5.7,75],[51,37,1.05,-5.2,-15.1,5.7,68],[51,38,1.02,-5.7,-14.7,5.8,63],[50,39,0.91,-6.4,-14.2,5.8,55],[50,39,0.84,-7,-13.7,6,48],[52,37,1.11,-5.7,-15.6,5.5,75],[52,36,1.1,-4.6,-14.7,5.5,62],[52,35,0.98,-5.3,-13.6,5.7,47],[53,34,1.08,-5.2,-12.6,5.8,39],[52,35,1.01,-5.7,-11.7,5.8,29],[51,37,0.82,-6.4,-10.7,6,19],[51,38,0.72,-7,-11.6,6.2,13],[49,42,1.11,-7.8,-17.8,6.2,100],[52,39,1.31,-6.9,-16.9,6,89],[53,38,1.32,-6.4,-16.3,5.8,82],[53,37,1.33,-5.8,-15.9,5.8,75],[53,36,1.31,-5.3,-15.4,6,69],[53,36,1.27,-5.7,-15,6.2,63],[52,36,1.14,-6.4,-14.5,6.2,56],[52,37,1.07,-7.1,-14.1,6.2,49],[54,36,1.37,-5.8,-15.9,5.7,75],[55,35,1.34,-4.8,-15,5.8,62],[54,33,1.22,-5.3,-14,5.8,48],[55,33,1.3,-5.3,-13,6,39],[54,33,1.21,-5.7,-12,6.2,30],[53,34,0.99,-6.4,-11.1,6.2,20],[53,35,0.91,-7.1,-11.8,6.3,14],[11,63,-1.01,-4.4,-10,1.7,100],[12,56,-0.69,-3.4,-9.1,1.7,79],[12,56,-0.6,-2.9,-8.6,1.7,67],[12,56,-0.51,-3.4,-8.1,1.5,56],[12,58,-0.48,-3.9,-7.6,1.7,44],[12,60,-0.49,-4.2,-7.1,1.7,32],[11,61,-0.53,-4.3,-6.9,1.7,24],[11,62,-0.53,-4.4,-7.6,1.7,18],[13,52,-0.46,-2.7,-8.1,1.7,55],[12,53,-0.39,-2.9,-7.2,1.7,32],[12,55,-0.36,-3.4,-6.1,1.5,18],[12,57,-0.32,-3.9,-6.8,1.7,10],[12,59,-0.33,-4.2,-7,1.7,5],[11,61,-0.36,-4.3,-6.9,1.7,3],[11,62,-0.36,-4.4,-7.6,1.7,1],[14,62,-1.02,-5,-11.4,1.8,100],[16,56,-0.63,-4,-10.5,2,83],[16,55,-0.54,-3.5,-10,2,73],[15,55,-0.46,-3.7,-9.6,1.8,62],[15,56,-0.43,-4.2,-9.1,2,51],[15,58,-0.45,-4.6,-8.6,2,39],[15,59,-0.51,-4.8,-8.1,2,30],[15,60,-0.51,-5,-7.9,2,23],[17,51,-0.38,-3,-9.6,2,62],[16,52,-0.32,-3.3,-8.6,2,39],[16,53,-0.3,-3.7,-7.6,2,23],[15,55,-0.26,-4.2,-7.3,2,14],[15,57,-0.27,-4.6,-7.9,2,8],[15,59,-0.33,-4.8,-8,2,4],[15,60,-0.34,-5,-7.9,2,2],[18,62,-1.07,-5.6,-12.4,2.5,100],[20,55,-0.63,-4.6,-11.4,2.5,86],[20,54,-0.52,-4.1,-10.9,2.5,77],[20,54,-0.44,-3.9,-10.5,2.5,68],[19,54,-0.42,-4.4,-10,2.5,57],[19,56,-0.43,-4.9,-9.5,2.5,46],[19,57,-0.51,-5.2,-9,2.5,36],[19,59,-0.5,-5.5,-8.5,2.5,29],[21,51,-0.35,-3.6,-10.5,2.5,68],[21,51,-0.28,-3.7,-9.5,2.5,46],[20,52,-0.27,-3.9,-8.5,2.5,29],[20,54,-0.22,-4.4,-7.5,2.7,19],[19,55,-0.23,-4.9,-8.4,2.5,11],[19,57,-0.32,-5.2,-8.7,2.5,6],[19,59,-0.33,-5.5,-8.5,2.5,3],[21,60,-1.08,-6.1,-13.6,3,100],[24,55,-0.64,-5.1,-12.7,3,87],[24,54,-0.54,-4.6,-12.3,3,80],[24,53,-0.45,-4.1,-11.7,3.2,71],[24,54,-0.41,-4.6,-11.2,3.2,61],[23,54,-0.4,-5.1,-10.8,3,52],[22,56,-0.48,-5.7,-10.3,3,41],[22,57,-0.52,-5.9,-9.8,3,34],[25,51,-0.37,-4.2,-11.7,3,71],[25,50,-0.25,-4,-10.9,3.2,52],[24,51,-0.28,-4.1,-9.8,3.2,34],[24,52,-0.2,-4.6,-8.8,3.2,23],[23,53,-0.18,-5.1,-8.8,3,15],[22,55,-0.29,-5.7,-9.3,3,9],[22,57,-0.33,-5.9,-9.7,3,5],[25,57,-0.91,-6.6,-14.3,3.7,100],[28,54,-0.52,-5.5,-13.4,3.5,88],[29,52,-0.41,-5.1,-13,3.7,81],[28,52,-0.35,-4.7,-12.5,3.7,73],[28,52,-0.29,-4.7,-12,3.8,65],[28,52,-0.28,-5.3,-11.6,3.7,57],[27,53,-0.39,-5.9,-11.1,3.7,46],[26,54,-0.42,-6.2,-10.6,3.7,39],[30,50,-0.29,-4.6,-12.5,3.7,72],[30,49,-0.15,-4.2,-11.6,3.8,56],[29,49,-0.21,-4.6,-10.6,3.8,38],[29,50,-0.1,-4.7,-9.6,3.8,27],[28,51,-0.1,-5.3,-9,3.7,19],[27,52,-0.23,-5.9,-9.9,3.7,12],[26,54,-0.27,-6.2,-10.4,3.7,6],[29,56,-0.75,-6.9,-15.1,4.2,100],[32,52,-0.41,-5.9,-14.1,4,89],[33,51,-0.3,-5.5,-13.7,4.3,82],[33,51,-0.24,-5,-13.2,4.3,74],[33,50,-0.17,-4.8,-12.8,4.3,66],[32,50,-0.17,-5.4,-12.3,4.3,59],[31,51,-0.31,-6.1,-11.8,4.3,50],[30,52,-0.33,-6.5,-11.3,4.3,42],[34,49,-0.19,-4.9,-13.2,4.2,74],[34,47,-0.06,-4.3,-12.3,4.3,59],[33,48,-0.13,-4.8,-11.4,4.3,42],[33,48,-0.01,-4.8,-10.4,4.3,31],[32,48,-0.01,-5.4,-9.3,4.3,21],[31,50,-0.16,-6.1,-10.2,4.3,14],[31,51,-0.2,-6.5,-10.9,4.3,8],[32,53,-0.32,-7.2,-15.9,4.7,100],[35,49,0.02,-6.3,-14.9,4.5,89],[36,48,0.11,-5.8,-14.5,4.5,82],[36,48,0.13,-5.3,-14,4.5,75],[36,47,0.2,-4.9,-13.5,4.7,68],[36,46,0.21,-5.5,-13.1,4.7,61],[34,48,0.05,-6.2,-12.6,4.7,52],[34,49,0.02,-6.7,-12.2,4.8,44],[37,47,0.19,-5.2,-14,4.5,75],[38,44,0.31,-4.4,-13,4.7,60],[37,45,0.21,-5,-12.2,4.7,44],[37,45,0.31,-4.9,-11.1,4.7,33],[36,45,0.31,-5.5,-10.1,4.8,24],[35,47,0.12,-6.2,-10.5,4.7,16],[35,48,0.06,-6.7,-11.2,4.8,10],[36,50,0.06,-7.4,-16.5,5,100],[39,47,0.36,-6.4,-15.5,5,89],[39,46,0.44,-5.9,-15.1,5,82],[40,45,0.46,-5.4,-14.7,5.2,75],[40,43,0.48,-4.9,-14.2,5.2,68],[39,44,0.47,-5.6,-13.7,5.2,62],[38,45,0.3,-6.2,-13.3,5.2,53],[38,46,0.25,-6.8,-12.8,5.2,46],[41,44,0.53,-5.4,-14.7,5,75],[41,42,0.58,-4.4,-13.8,5.2,61],[41,43,0.45,-5.1,-12.8,5.2,45],[41,41,0.53,-4.9,-11.8,5.2,35],[40,42,0.53,-5.6,-10.8,5.3,26],[38,44,0.32,-6.2,-10.6,5.2,17],[38,45,0.25,-6.8,-11.3,5.3,11],[39,48,0.43,-7.6,-16.7,5.7,100],[42,45,0.71,-6.6,-15.9,5.5,90],[42,44,0.77,-6.1,-15.4,5.5,83],[43,43,0.77,-5.6,-15,5.5,76],[43,42,0.79,-5.1,-14.4,5.7,69],[43,42,0.78,-5.7,-14,5.7,63],[42,43,0.61,-6.3,-13.6,5.7,54],[41,44,0.53,-6.9,-13.1,5.8,47],[44,42,0.85,-5.5,-14.9,5.3,75],[44,41,0.89,-4.5,-14,5.5,62],[44,40,0.71,-5.2,-13.1,5.5,46],[44,40,0.79,-5.1,-12,5.5,37],[43,40,0.79,-5.7,-11,5.7,27],[43,42,0.57,-6.3,-10.7,5.8,18],[42,43,0.47,-6.9,-11.5,5.8,12],[42,46,0.79,-7.8,-16.8,6,100],[45,42,1.05,-6.8,-16,5.8,90],[45,41,1.1,-6.3,-15.5,5.8,83],[45,40,1.06,-5.8,-15,5.8,76],[46,40,1.08,-5.3,-14.5,5.8,69],[45,40,1.05,-5.7,-14,6,64],[44,41,0.89,-6.4,-13.7,6,55],[44,42,0.79,-7,-13.2,6.2,49],[47,39,1.15,-5.7,-15,5.7,75],[47,38,1.16,-4.7,-14.1,5.7,63],[46,38,0.95,-5.3,-13.1,5.8,48],[46,37,1.05,-5.3,-12.2,5.8,38],[46,37,1.02,-5.7,-11.1,6,28],[45,39,0.79,-6.4,-10.7,6.2,19],[45,41,0.67,-7,-11.6,6.2,13],[44,45,1.03,-7.9,-17.4,6.3,100],[47,42,1.27,-6.9,-16.6,6,90],[47,40,1.32,-6.4,-16.1,6,83],[48,39,1.27,-5.9,-15.6,6.2,76],[48,38,1.28,-5.4,-15.1,6.2,70],[48,39,1.25,-5.7,-14.7,6.3,64],[47,40,1.08,-6.5,-14.3,6.5,56],[46,40,0.98,-7.1,-13.8,6.5,49],[49,38,1.36,-5.8,-15.6,6,76],[50,36,1.36,-4.8,-14.7,6,63],[49,36,1.13,-5.4,-13.8,6.2,48],[49,35,1.21,-5.3,-12.7,6.2,40],[49,36,1.18,-5.7,-11.8,6.3,30],[48,38,0.93,-6.5,-10.8,6.5,19],[47,39,0.82,-7.1,-11.6,6.5,13],[47,43,1.33,-8,-17.9,6.7,100],[49,40,1.55,-7,-17,6.3,90],[50,39,1.6,-6.5,-16.4,6.3,84],[50,38,1.55,-6,-16,6.5,76],[51,37,1.54,-5.5,-15.4,6.5,70],[50,37,1.51,-5.7,-15.1,6.7,64],[50,38,1.34,-6.5,-14.7,6.7,57],[49,38,1.23,-7.1,-14.2,6.7,50],[51,38,1.64,-5.9,-15.9,6.3,76],[52,35,1.61,-4.9,-15,6.2,63],[51,35,1.39,-5.4,-14.2,6.5,49],[52,34,1.44,-5.5,-13,6.5,40],[51,34,1.39,-5.7,-12.1,6.7,30],[50,35,1.12,-6.5,-11.3,6.7,20],[50,36,1,-7.1,-11.8,6.8,14]],"r":[[54,-0.18],[59,-0.12],[60,-0.08],[59,-0.1],[59,-0.05],[57,-0.12],[57,-0.11],[56,-0.1],[62,-0.08],[61,-0.07],[60,-0.07],[59,-0.04],[57,-0.08],[57,-0.07],[56,-0.07],[59,-0.21],[64,-0.14],[65,-0.11],[64,-0.12],[64,-0.06],[62,-0.14],[62,-0.12],[61,-0.13],[67,-0.1],[67,-0.09],[65,-0.1],[65,-0.06],[63,-0.1],[62,-0.07],[61,-0.08],[63,-0.26],[68,-0.18],[68,-0.16],[68,-0.17],[68,-0.13],[66,-0.2],[65,-0.17],[65,-0.18],[70,-0.15],[70,-0.15],[69,-0.15],[68,-0.13],[66,-0.15],[66,-0.11],[65,-0.12],[65,-0.37],[70,-0.28],[70,-0.26],[70,-0.27],[70,-0.21],[69,-0.26],[69,-0.23],[68,-0.25],[73,-0.24],[73,-0.22],[72,-0.22],[71,-0.19],[70,-0.2],[69,-0.17],[68,-0.17],[67,-0.52],[72,-0.42],[73,-0.42],[73,-0.42],[73,-0.35],[72,-0.4],[72,-0.36],[71,-0.38],[75,-0.38],[75,-0.36],[74,-0.37],[74,-0.31],[72,-0.32],[72,-0.27],[71,-0.26],[69,-0.52],[74,-0.4],[74,-0.42],[74,-0.43],[74,-0.38],[73,-0.42],[73,-0.36],[72,-0.38],[76,-0.37],[76,-0.39],[75,-0.38],[75,-0.32],[74,-0.33],[74,-0.24],[73,-0.25],[71,-0.48],[75,-0.39],[76,-0.41],[75,-0.42],[76,-0.39],[75,-0.41],[75,-0.35],[74,-0.36],[78,-0.36],[78,-0.4],[77,-0.38],[77,-0.34],[76,-0.33],[76,-0.25],[75,-0.24],[72,-0.52],[76,-0.42],[77,-0.42],[77,-0.43],[77,-0.43],[76,-0.46],[76,-0.4],[76,-0.4],[79,-0.38],[79,-0.42],[78,-0.39],[78,-0.37],[77,-0.36],[77,-0.29],[76,-0.28],[73,-0.43],[77,-0.36],[78,-0.35],[78,-0.35],[78,-0.32],[78,-0.37],[78,-0.34],[77,-0.35],[80,-0.31],[81,-0.33],[80,-0.33],[80,-0.3],[79,-0.28],[79,-0.24],[78,-0.24],[75,-0.38],[79,-0.33],[79,-0.31],[80,-0.31],[80,-0.27],[79,-0.32],[79,-0.3],[78,-0.32],[81,-0.29],[82,-0.29],[81,-0.3],[81,-0.26],[80,-0.25],[80,-0.21],[79,-0.2],[76,-0.34],[80,-0.3],[80,-0.27],[81,-0.28],[81,-0.23],[81,-0.29],[81,-0.3],[80,-0.31],[82,-0.26],[83,-0.25],[83,-0.29],[83,-0.25],[82,-0.25],[82,-0.22],[81,-0.21],[77,-0.33],[81,-0.29],[82,-0.25],[82,-0.26],[83,-0.2],[82,-0.26],[82,-0.27],[81,-0.29],[83,-0.24],[84,-0.21],[84,-0.26],[84,-0.22],[83,-0.22],[83,-0.18],[82,-0.18],[45,-0.13],[49,-0.09],[49,-0.12],[48,-0.09],[48,-0.07],[48,-0.1],[47,-0.09],[46,-0.1],[51,-0.06],[50,-0.1],[49,-0.08],[49,-0.06],[48,-0.08],[47,-0.06],[46,-0.07],[50,-0.16],[55,-0.13],[55,-0.13],[55,-0.09],[54,-0.07],[53,-0.11],[53,-0.11],[52,-0.12],[57,-0.08],[57,-0.1],[55,-0.09],[55,-0.07],[54,-0.08],[53,-0.07],[52,-0.08],[55,-0.17],[59,-0.17],[59,-0.16],[59,-0.11],[59,-0.11],[57,-0.14],[57,-0.15],[56,-0.16],[62,-0.11],[61,-0.14],[60,-0.13],[59,-0.11],[58,-0.11],[57,-0.1],[56,-0.11],[58,-0.23],[62,-0.28],[62,-0.24],[63,-0.18],[62,-0.18],[61,-0.19],[61,-0.19],[60,-0.19],[65,-0.21],[64,-0.2],[64,-0.18],[63,-0.17],[62,-0.16],[61,-0.13],[60,-0.14],[61,-0.39],[64,-0.44],[65,-0.43],[65,-0.35],[65,-0.35],[64,-0.34],[64,-0.32],[63,-0.33],[67,-0.37],[67,-0.37],[67,-0.33],[66,-0.31],[65,-0.29],[65,-0.24],[64,-0.24],[62,-0.4],[66,-0.45],[67,-0.44],[67,-0.37],[67,-0.37],[66,-0.36],[66,-0.33],[65,-0.33],[69,-0.37],[69,-0.38],[69,-0.34],[68,-0.32],[67,-0.28],[66,-0.23],[65,-0.21],[64,-0.39],[68,-0.43],[68,-0.45],[69,-0.38],[69,-0.38],[68,-0.35],[68,-0.33],[67,-0.33],[71,-0.37],[71,-0.39],[70,-0.36],[70,-0.34],[69,-0.3],[69,-0.24],[68,-0.23],[66,-0.4],[70,-0.44],[70,-0.47],[70,-0.4],[70,-0.4],[70,-0.39],[70,-0.38],[69,-0.35],[72,-0.38],[72,-0.41],[72,-0.38],[71,-0.35],[71,-0.32],[70,-0.27],[70,-0.25],[68,-0.33],[71,-0.36],[71,-0.4],[72,-0.35],[71,-0.34],[72,-0.32],[71,-0.33],[71,-0.32],[73,-0.32],[74,-0.34],[74,-0.33],[73,-0.31],[72,-0.26],[72,-0.22],[72,-0.22],[69,-0.26],[72,-0.32],[73,-0.35],[73,-0.31],[73,-0.31],[73,-0.28],[73,-0.28],[72,-0.28],[75,-0.29],[75,-0.31],[75,-0.31],[74,-0.28],[74,-0.23],[74,-0.19],[73,-0.19],[71,-0.22],[74,-0.3],[74,-0.35],[75,-0.29],[74,-0.3],[75,-0.25],[75,-0.27],[74,-0.28],[76,-0.26],[77,-0.29],[77,-0.3],[76,-0.28],[76,-0.22],[76,-0.2],[75,-0.2],[72,-0.21],[75,-0.27],[75,-0.33],[76,-0.26],[76,-0.28],[76,-0.23],[76,-0.25],[76,-0.26],[77,-0.23],[78,-0.27],[78,-0.27],[78,-0.27],[78,-0.2],[77,-0.18],[77,-0.18],[37,-0.11],[40,-0.09],[40,-0.07],[39,-0.1],[38,-0.08],[38,-0.09],[38,-0.07],[38,-0.08],[42,-0.09],[41,-0.07],[40,-0.08],[39,-0.07],[38,-0.07],[38,-0.05],[38,-0.06],[43,-0.13],[46,-0.12],[47,-0.08],[46,-0.11],[45,-0.09],[45,-0.09],[45,-0.08],[44,-0.1],[48,-0.11],[48,-0.07],[47,-0.09],[46,-0.08],[45,-0.08],[45,-0.04],[44,-0.06],[47,-0.17],[51,-0.15],[51,-0.13],[50,-0.16],[50,-0.13],[49,-0.15],[49,-0.13],[48,-0.15],[53,-0.15],[53,-0.12],[51,-0.14],[50,-0.12],[49,-0.11],[49,-0.08],[48,-0.1],[50,-0.22],[54,-0.22],[55,-0.21],[54,-0.24],[54,-0.2],[53,-0.2],[53,-0.16],[52,-0.18],[56,-0.24],[57,-0.2],[55,-0.2],[54,-0.18],[54,-0.16],[53,-0.11],[52,-0.13],[54,-0.38],[57,-0.4],[58,-0.39],[57,-0.42],[57,-0.39],[57,-0.37],[56,-0.32],[56,-0.31],[59,-0.42],[60,-0.37],[59,-0.35],[58,-0.33],[57,-0.28],[57,-0.24],[56,-0.23],[56,-0.4],[59,-0.42],[60,-0.41],[60,-0.44],[59,-0.42],[59,-0.38],[59,-0.32],[58,-0.31],[62,-0.44],[62,-0.39],[62,-0.36],[60,-0.33],[60,-0.28],[59,-0.23],[58,-0.2],[58,-0.38],[61,-0.43],[62,-0.4],[62,-0.44],[61,-0.43],[61,-0.37],[61,-0.31],[61,-0.29],[63,-0.46],[64,-0.38],[64,-0.34],[63,-0.34],[62,-0.28],[62,-0.22],[61,-0.2],[60,-0.43],[63,-0.45],[64,-0.44],[64,-0.47],[63,-0.48],[63,-0.42],[63,-0.36],[63,-0.34],[65,-0.49],[66,-0.42],[65,-0.38],[64,-0.38],[64,-0.31],[64,-0.26],[63,-0.23],[62,-0.34],[65,-0.4],[65,-0.38],[65,-0.41],[65,-0.44],[65,-0.36],[65,-0.34],[64,-0.32],[67,-0.43],[67,-0.37],[67,-0.35],[66,-0.35],[66,-0.27],[66,-0.23],[65,-0.2],[63,-0.24],[66,-0.31],[67,-0.3],[67,-0.33],[66,-0.36],[67,-0.28],[67,-0.26],[66,-0.24],[68,-0.35],[69,-0.3],[69,-0.28],[68,-0.28],[68,-0.21],[68,-0.16],[67,-0.13],[65,-0.17],[68,-0.25],[69,-0.25],[69,-0.29],[68,-0.34],[69,-0.25],[68,-0.25],[68,-0.23],[70,-0.32],[71,-0.26],[70,-0.27],[70,-0.28],[70,-0.2],[70,-0.18],[69,-0.14],[67,-0.13],[70,-0.24],[70,-0.23],[70,-0.28],[70,-0.34],[70,-0.24],[70,-0.24],[70,-0.21],[72,-0.31],[73,-0.25],[72,-0.24],[72,-0.26],[72,-0.18],[72,-0.16],[71,-0.12],[30,-0.12],[33,-0.07],[33,-0.07],[32,-0.08],[31,-0.07],[31,-0.09],[31,-0.08],[31,-0.07],[34,-0.06],[34,-0.07],[33,-0.06],[32,-0.04],[31,-0.07],[31,-0.06],[31,-0.05],[35,-0.2],[39,-0.09],[39,-0.08],[38,-0.12],[37,-0.12],[37,-0.14],[36,-0.12],[36,-0.11],[40,-0.08],[40,-0.08],[39,-0.08],[38,-0.07],[37,-0.11],[37,-0.08],[36,-0.07],[39,-0.23],[44,-0.13],[44,-0.1],[43,-0.15],[42,-0.16],[42,-0.18],[41,-0.15],[41,-0.15],[46,-0.12],[45,-0.12],[44,-0.12],[43,-0.1],[42,-0.14],[41,-0.1],[41,-0.09],[44,-0.23],[48,-0.17],[48,-0.16],[48,-0.17],[47,-0.18],[46,-0.19],[46,-0.15],[45,-0.14],[50,-0.16],[49,-0.17],[48,-0.13],[48,-0.13],[47,-0.16],[46,-0.11],[45,-0.11],[47,-0.39],[51,-0.34],[52,-0.34],[51,-0.36],[50,-0.35],[50,-0.37],[49,-0.32],[49,-0.3],[53,-0.34],[53,-0.35],[52,-0.31],[52,-0.27],[50,-0.29],[50,-0.23],[49,-0.22],[50,-0.38],[53,-0.35],[54,-0.35],[54,-0.39],[53,-0.37],[52,-0.37],[52,-0.3],[52,-0.27],[55,-0.37],[55,-0.36],[55,-0.31],[54,-0.26],[53,-0.27],[53,-0.21],[52,-0.18],[52,-0.36],[56,-0.35],[56,-0.34],[56,-0.39],[56,-0.37],[55,-0.38],[55,-0.3],[55,-0.25],[57,-0.37],[58,-0.37],[57,-0.3],[57,-0.25],[56,-0.29],[56,-0.23],[55,-0.18],[54,-0.4],[57,-0.39],[58,-0.4],[58,-0.42],[58,-0.41],[58,-0.42],[58,-0.34],[57,-0.29],[59,-0.4],[60,-0.42],[60,-0.34],[59,-0.29],[58,-0.31],[58,-0.26],[58,-0.2],[56,-0.33],[59,-0.32],[60,-0.35],[60,-0.36],[60,-0.36],[59,-0.36],[59,-0.32],[59,-0.27],[61,-0.34],[62,-0.37],[62,-0.3],[61,-0.26],[60,-0.27],[60,-0.24],[60,-0.18],[58,-0.21],[61,-0.2],[62,-0.25],[62,-0.26],[62,-0.28],[61,-0.28],[61,-0.24],[61,-0.18],[63,-0.23],[63,-0.29],[63,-0.23],[63,-0.19],[62,-0.18],[62,-0.16],[62,-0.1],[60,-0.11],[63,-0.11],[64,-0.15],[64,-0.17],[64,-0.21],[63,-0.22],[63,-0.2],[63,-0.15],[65,-0.15],[65,-0.23],[66,-0.17],[66,-0.16],[65,-0.16],[65,-0.15],[64,-0.08],[62,-0.04],[65,-0.07],[66,-0.11],[66,-0.14],[66,-0.18],[65,-0.21],[65,-0.18],[65,-0.11],[67,-0.13],[67,-0.21],[68,-0.16],[68,-0.11],[67,-0.13],[66,-0.12],[66,-0.05],[26,-0.01],[28,-0.03],[28,-0.01],[28,-0.03],[27,-0.03],[27,-0.03],[27,-0.03],[26,-0.04],[29,-0.03],[29,-0.03],[28,-0.04],[28,-0.01],[27,-0.03],[27,-0.02],[26,-0.03],[31,-0.08],[33,-0.07],[34,0],[33,-0.03],[32,-0.06],[32,-0.05],[32,-0.05],[32,-0.06],[35,-0.03],[35,-0.01],[34,-0.04],[33,-0.01],[33,-0.04],[32,-0.03],[32,-0.04],[35,-0.1],[37,-0.11],[38,-0.03],[38,-0.06],[37,-0.08],[37,-0.07],[36,-0.09],[36,-0.11],[40,-0.07],[39,-0.04],[39,-0.08],[38,-0.04],[37,-0.05],[37,-0.05],[36,-0.07],[40,-0.08],[42,-0.12],[43,-0.05],[43,-0.07],[42,-0.1],[42,-0.06],[41,-0.08],[41,-0.1],[44,-0.09],[44,-0.07],[43,-0.09],[43,-0.06],[42,-0.06],[42,-0.04],[41,-0.09],[43,-0.23],[46,-0.29],[46,-0.22],[46,-0.27],[46,-0.28],[46,-0.23],[45,-0.23],[44,-0.25],[48,-0.29],[48,-0.24],[47,-0.27],[46,-0.21],[46,-0.18],[46,-0.16],[44,-0.19],[46,-0.18],[48,-0.28],[49,-0.21],[49,-0.27],[49,-0.27],[49,-0.2],[48,-0.21],[48,-0.21],[50,-0.3],[50,-0.23],[50,-0.26],[50,-0.17],[49,-0.15],[49,-0.13],[48,-0.13],[48,-0.15],[51,-0.25],[52,-0.19],[52,-0.26],[51,-0.25],[51,-0.18],[51,-0.19],[50,-0.19],[53,-0.29],[53,-0.22],[52,-0.25],[52,-0.15],[52,-0.14],[51,-0.15],[50,-0.15],[51,-0.18],[53,-0.3],[54,-0.26],[54,-0.31],[53,-0.31],[54,-0.22],[53,-0.24],[53,-0.23],[55,-0.34],[55,-0.28],[55,-0.3],[55,-0.18],[54,-0.17],[54,-0.18],[53,-0.18],[52,-0.12],[55,-0.24],[56,-0.21],[56,-0.25],[55,-0.26],[56,-0.17],[55,-0.2],[55,-0.21],[57,-0.28],[57,-0.23],[57,-0.27],[57,-0.16],[57,-0.13],[56,-0.16],[55,-0.16],[54,0],[57,-0.11],[58,-0.1],[58,-0.14],[57,-0.16],[58,-0.08],[57,-0.12],[57,-0.11],[59,-0.16],[59,-0.14],[59,-0.16],[59,-0.07],[59,-0.03],[58,-0.08],[58,-0.06],[56,0.12],[59,0.02],[60,0.03],[60,-0.02],[60,-0.05],[60,0.02],[59,-0.05],[59,-0.06],[61,-0.03],[62,-0.03],[61,-0.08],[61,-0.01],[61,0.02],[60,-0.05],[60,-0.03],[58,0.21],[61,0.08],[62,0.09],[62,0.04],[62,0],[62,0.06],[61,-0.01],[61,-0.03],[63,0.01],[64,0.01],[63,-0.06],[64,0.03],[63,0.07],[62,-0.01],[62,0.01],[22,0.03],[24,0.02],[24,0.02],[24,0.01],[23,0.01],[23,0],[23,0],[22,-0.01],[24,0],[24,0],[24,-0.01],[23,0],[23,-0.01],[23,0],[22,-0.01],[27,-0.02],[29,-0.01],[29,0.02],[29,0.02],[28,0],[28,-0.02],[28,-0.02],[27,-0.03],[30,0],[30,0],[29,0],[28,0],[28,-0.02],[28,-0.01],[27,-0.02],[30,-0.06],[33,-0.05],[33,0],[33,-0.01],[33,-0.01],[32,-0.04],[32,-0.06],[32,-0.06],[34,-0.03],[34,-0.01],[34,-0.03],[33,-0.04],[32,-0.05],[32,-0.03],[32,-0.04],[35,0.01],[38,-0.03],[38,0.02],[38,0.02],[38,0.01],[37,-0.01],[37,-0.02],[36,-0.03],[39,-0.02],[39,-0.01],[38,-0.01],[38,-0.04],[37,-0.03],[37,-0.01],[36,-0.04],[39,-0.12],[42,-0.18],[42,-0.14],[42,-0.15],[42,-0.15],[41,-0.18],[41,-0.16],[40,-0.17],[43,-0.19],[43,-0.19],[43,-0.17],[42,-0.19],[42,-0.16],[41,-0.11],[40,-0.13],[42,-0.06],[44,-0.13],[45,-0.13],[45,-0.14],[45,-0.14],[44,-0.15],[44,-0.14],[43,-0.13],[46,-0.17],[46,-0.18],[46,-0.16],[45,-0.15],[45,-0.11],[44,-0.08],[43,-0.08],[45,-0.03],[47,-0.11],[47,-0.11],[48,-0.1],[48,-0.1],[47,-0.12],[46,-0.1],[46,-0.1],[49,-0.15],[49,-0.16],[48,-0.12],[48,-0.13],[48,-0.09],[47,-0.08],[46,-0.08],[47,-0.05],[49,-0.15],[50,-0.14],[50,-0.14],[50,-0.15],[49,-0.16],[49,-0.12],[49,-0.12],[51,-0.21],[51,-0.2],[51,-0.16],[51,-0.16],[50,-0.11],[50,-0.11],[49,-0.1],[48,0.01],[51,-0.09],[52,-0.08],[52,-0.08],[52,-0.08],[52,-0.1],[51,-0.09],[51,-0.09],[53,-0.14],[53,-0.14],[53,-0.12],[53,-0.12],[52,-0.07],[52,-0.07],[51,-0.08],[50,0.15],[53,0.04],[54,0.05],[54,0.04],[54,0.03],[54,0.01],[53,0.02],[53,0.01],[55,-0.01],[55,-0.03],[55,-0.01],[55,-0.02],[55,0.04],[54,0.03],[54,0.02],[52,0.29],[55,0.17],[56,0.18],[56,0.17],[56,0.15],[56,0.14],[56,0.12],[56,0.11],[57,0.12],[58,0.1],[58,0.09],[57,0.06],[57,0.12],[57,0.09],[56,0.08],[54,0.39],[57,0.25],[58,0.25],[58,0.22],[58,0.2],[58,0.17],[58,0.15],[57,0.13],[58,0.17],[60,0.14],[59,0.1],[59,0.09],[59,0.15],[59,0.13],[58,0.12],[19,0.11],[20,0.06],[20,0.05],[20,0.05],[20,0.06],[20,0.05],[20,0.05],[19,0.03],[21,0.04],[21,0.03],[20,0.02],[20,0.04],[20,0.02],[20,0.03],[19,0.01],[24,0.06],[25,0.04],[25,0.07],[25,0.05],[25,0.06],[24,0.04],[24,0.04],[24,0.02],[26,0.04],[26,0.06],[25,0.02],[25,0.04],[25,0.02],[24,0.03],[24,0.01],[27,0.03],[28,0],[29,0.05],[29,0.04],[29,0.05],[28,0.02],[28,0.01],[28,-0.01],[30,0.03],[30,0.05],[29,0],[29,0.01],[29,0],[28,0.02],[28,0],[32,0.14],[34,0.07],[34,0.11],[34,0.1],[33,0.09],[33,0.08],[33,0.08],[33,0.04],[35,0.07],[35,0.09],[34,0.03],[34,0.03],[33,0.03],[33,0.05],[33,0.01],[36,0.06],[38,-0.04],[38,-0.02],[38,-0.04],[38,-0.04],[38,-0.05],[37,-0.04],[37,-0.07],[40,-0.07],[40,-0.05],[39,-0.11],[38,-0.1],[38,-0.07],[38,-0.04],[37,-0.07],[39,0.13],[41,0],[41,0.01],[41,-0.01],[41,-0.01],[41,-0.01],[41,-0.01],[40,-0.03],[42,-0.04],[43,-0.03],[42,-0.09],[42,-0.06],[42,-0.02],[41,-0.01],[40,-0.02],[41,0.16],[44,0.04],[44,0.05],[44,0.04],[44,0.03],[44,0.04],[43,0.03],[43,0.01],[45,0.01],[46,0.02],[45,-0.04],[45,-0.03],[44,0],[44,0],[43,-0.01],[43,0.15],[46,0.03],[46,0.02],[47,0.04],[46,0.01],[46,0.01],[46,0.02],[45,0],[48,0],[48,-0.02],[47,-0.05],[48,-0.04],[47,-0.01],[46,-0.02],[45,-0.02],[45,0.21],[48,0.09],[48,0.09],[49,0.1],[48,0.08],[48,0.07],[48,0.06],[47,0.03],[50,0.07],[50,0.05],[50,-0.01],[49,0.01],[49,0.03],[48,0.02],[47,0.01],[47,0.37],[50,0.23],[50,0.22],[51,0.24],[51,0.2],[51,0.21],[50,0.18],[49,0.14],[52,0.2],[52,0.18],[52,0.1],[52,0.11],[51,0.15],[51,0.12],[50,0.12],[49,0.54],[52,0.39],[52,0.38],[53,0.39],[53,0.35],[53,0.35],[53,0.32],[52,0.27],[54,0.36],[54,0.32],[54,0.23],[54,0.23],[54,0.26],[54,0.21],[53,0.2],[52,0.65],[54,0.5],[54,0.48],[55,0.45],[55,0.42],[55,0.4],[55,0.37],[54,0.3],[56,0.43],[57,0.38],[56,0.26],[56,0.26],[56,0.28],[56,0.25],[55,0.24],[16,0.15],[18,0.12],[17,0.1],[17,0.09],[17,0.11],[17,0.08],[17,0.08],[17,0.07],[18,0.09],[18,0.07],[17,0.06],[17,0.07],[17,0.04],[17,0.05],[17,0.04],[21,0.12],[22,0.12],[22,0.12],[22,0.09],[22,0.11],[22,0.08],[22,0.08],[21,0.06],[23,0.1],[23,0.1],[22,0.06],[22,0.07],[22,0.05],[22,0.06],[22,0.04],[24,0.11],[26,0.1],[26,0.12],[26,0.09],[26,0.11],[25,0.08],[25,0.06],[25,0.04],[27,0.08],[26,0.1],[26,0.06],[26,0.04],[26,0.03],[25,0.04],[25,0.03],[28,0.22],[30,0.18],[30,0.18],[30,0.16],[30,0.15],[29,0.13],[29,0.11],[29,0.08],[31,0.15],[31,0.14],[30,0.09],[30,0.05],[30,0.06],[29,0.07],[29,0.04],[32,0.16],[34,0.09],[35,0.09],[34,0.06],[34,0.05],[34,0.03],[33,0.03],[33,-0.01],[36,0.04],[36,0.02],[35,-0.01],[34,-0.05],[34,-0.03],[34,-0.01],[33,-0.03],[36,0.26],[38,0.16],[38,0.14],[38,0.1],[38,0.1],[38,0.08],[37,0.07],[37,0.04],[39,0.08],[39,0.06],[38,0.02],[38,-0.01],[38,0.03],[38,0.04],[37,0.02],[38,0.27],[40,0.18],[41,0.16],[41,0.13],[40,0.13],[40,0.12],[40,0.11],[39,0.07],[42,0.11],[42,0.1],[41,0.06],[41,0.01],[41,0.05],[40,0.05],[40,0.03],[40,0.26],[43,0.18],[43,0.16],[43,0.13],[43,0.13],[43,0.1],[42,0.09],[42,0.07],[44,0.11],[45,0.09],[44,0.05],[44,0.02],[43,0.04],[43,0.04],[42,0.03],[42,0.34],[44,0.24],[45,0.23],[45,0.2],[45,0.21],[45,0.18],[44,0.15],[44,0.13],[46,0.17],[47,0.17],[46,0.12],[46,0.08],[46,0.11],[45,0.09],[44,0.07],[44,0.52],[46,0.41],[47,0.39],[47,0.36],[47,0.34],[47,0.34],[46,0.3],[46,0.25],[48,0.33],[49,0.32],[48,0.25],[48,0.2],[48,0.23],[47,0.2],[46,0.18],[46,0.71],[49,0.59],[49,0.57],[49,0.53],[49,0.49],[49,0.49],[49,0.44],[49,0.39],[50,0.5],[51,0.48],[51,0.4],[51,0.33],[50,0.35],[50,0.3],[49,0.28],[48,0.83],[51,0.7],[51,0.69],[52,0.64],[52,0.59],[52,0.56],[51,0.5],[51,0.44],[53,0.61],[54,0.55],[53,0.45],[53,0.38],[53,0.39],[52,0.34],[52,0.32]],"c":{"AAVE":[47,[72,74,77,81,85,85,85,85,87,89,89,89,60,62,64,70,77,77,81,83,85,87,87,87,57,60,62,66,70,72,79,81,83,85,85,85,40,45,49,53,62,64,70,72,74,77,77,77,28,36,43,51,60,62,64,68,72,72,72,74,26,34,40,49,55,55,57,62,68,72,72,72,23,32,38,47,53,53,57,62,66,72,72,72,17,21,28,36,45,45,49,60,64,70,70,70]],"ADA":[49,[31,39,43,43,49,55,59,67,69,71,73,78,24,29,35,37,45,49,55,63,65,67,69,76,8,12,20,24,33,35,45,51,57,63,63,69,8,12,20,22,27,33,43,47,55,61,61,69,6,8,14,16,24,31,41,45,53,57,59,65,6,8,14,16,22,31,39,45,49,53,57,63,6,8,14,16,22,29,35,41,45,49,51,57,6,8,12,16,22,27,35,41,45,49,51,55]],"ALGO":[42,[48,50,52,55,57,57,60,62,64,64,67,71,38,43,45,48,48,55,57,57,62,62,64,69,26,31,36,38,38,43,48,48,55,55,60,64,19,26,26,36,36,40,45,45,52,52,55,62,17,21,21,31,31,33,40,43,50,50,52,57,10,17,17,24,26,29,31,33,43,45,45,52,2,12,12,19,24,26,29,33,43,45,45,52,2,5,10,17,24,26,29,33,43,45,45,50]],"APT":[39,[41,44,44,51,51,54,56,64,72,74,77,79,31,36,38,44,49,51,54,56,62,67,72,72,26,31,36,38,44,46,49,51,59,62,64,69,15,18,23,26,31,36,38,41,46,49,51,56,10,13,18,21,26,31,36,38,41,46,49,49,10,13,18,21,26,31,33,36,38,44,49,49,5,8,13,15,21,26,28,31,33,36,44,44,5,8,13,15,21,26,28,31,33,36,44,44]],"ARB":[46,[65,74,80,83,85,85,87,87,87,87,87,87,48,59,65,67,70,70,74,74,76,76,76,76,35,41,50,52,57,57,59,61,63,63,65,65,26,30,37,41,46,46,48,50,52,54,59,59,24,26,35,39,43,43,46,50,52,54,59,59,22,24,33,37,41,41,46,50,52,54,59,59,22,24,33,37,41,41,46,50,52,54,59,59,20,24,33,37,41,41,46,50,52,54,59,59]],"ATOM":[49,[53,59,59,61,69,71,71,71,71,71,73,73,31,43,47,49,57,57,59,59,59,63,65,65,24,37,41,41,47,51,53,55,57,61,61,63,22,31,41,41,45,49,51,55,57,59,61,63,20,27,33,35,41,45,49,55,57,57,59,63,18,24,31,33,41,41,47,49,53,55,59,63,16,22,31,33,39,41,47,47,51,55,59,63,14,20,29,33,37,41,45,47,49,55,59,61]],"AVAX":[38,[53,58,63,68,74,76,79,79,79,79,79,79,29,32,39,47,55,58,66,66,68,68,68,68,26,29,34,39,53,55,61,61,63,66,66,66,13,16,24,26,37,39,42,47,53,58,58,58,13,16,21,26,34,37,39,45,47,55,58,58,5,11,18,21,26,32,32,39,42,47,53,53,3,5,11,16,21,26,26,32,37,42,47,47,3,3,8,13,18,24,26,29,37,39,47,47]],"BONK":[38,[53,55,55,55,58,58,61,61,63,66,68,71,47,50,50,50,53,53,55,55,55,58,66,68,32,34,34,34,39,39,42,42,42,45,53,58,29,32,32,32,34,34,37,37,39,42,50,55,26,29,29,29,32,32,34,34,37,39,47,53,18,24,24,26,29,32,34,34,37,39,45,53,18,24,24,26,29,32,34,34,34,39,45,53,18,24,24,26,29,32,34,34,34,37,45,53]],"BTC":[44,[20,25,27,30,34,39,48,55,59,61,64,66,11,18,20,23,30,34,39,45,50,50,50,50,5,7,9,9,16,23,30,34,41,41,41,43,2,2,2,2,5,9,16,23,25,27,32,34,0,0,0,0,2,5,7,16,16,20,23,27,0,0,0,0,2,5,7,11,16,20,23,25,0,0,0,0,2,2,7,11,16,20,23,25,0,0,0,0,2,2,7,11,16,20,23,25]],"DOGE":[37,[27,32,35,49,57,57,57,59,59,62,62,62,22,30,35,49,54,54,57,59,59,62,62,62,14,19,24,35,41,43,49,51,54,57,57,57,11,14,16,24,35,41,46,49,51,57,57,57,11,14,14,22,32,38,46,49,51,57,57,57,8,11,11,19,30,35,43,46,49,51,51,51,5,8,11,16,24,30,43,46,49,51,51,51,0,3,8,11,19,27,35,38,43,46,46,46]],"DOT":[37,[43,46,51,57,57,57,59,62,68,68,73,76,30,32,38,41,43,43,49,51,54,59,62,68,27,32,32,35,38,41,46,46,51,54,59,65,16,24,27,27,27,32,41,41,46,51,57,62,16,19,24,27,27,32,38,41,46,51,57,62,14,16,19,22,24,30,35,38,43,49,54,59,5,8,11,11,16,16,22,24,35,38,46,49,5,8,11,11,16,16,22,24,35,38,43,49]],"ETH":[49,[45,55,65,69,73,76,78,82,84,86,86,86,31,49,53,55,65,69,69,73,76,78,80,80,22,35,41,43,45,47,49,53,59,63,63,67,12,22,29,35,37,39,41,43,51,55,55,59,8,12,22,29,33,35,39,41,47,51,51,55,6,10,14,27,29,31,35,39,43,47,49,53,4,4,6,10,16,22,27,31,37,41,45,49,0,0,2,6,12,20,27,29,31,33,35,39]],"FET":[33,[58,61,61,61,61,64,64,64,64,67,70,73,42,48,52,58,58,61,64,64,64,67,70,73,30,36,42,45,45,52,58,58,58,61,64,67,21,27,33,36,36,48,52,52,55,58,64,67,18,24,30,33,36,48,52,52,55,58,64,67,18,21,27,33,36,42,48,48,52,58,61,67,12,15,24,30,33,39,45,45,48,55,58,64,12,15,21,27,33,39,42,42,45,52,58,64]],"FIL":[41,[49,61,66,66,68,71,71,73,78,78,80,80,39,49,54,54,56,59,59,61,63,66,68,68,37,44,49,49,51,54,54,54,56,59,61,61,37,41,46,46,49,51,51,51,54,56,56,56,32,37,41,41,44,46,46,46,49,51,51,51,24,29,34,34,37,39,39,39,39,44,44,44,22,29,34,34,37,39,39,39,39,41,41,41,20,27,32,32,34,37,37,37,37,39,39,39]],"GRT":[35,[54,63,71,74,77,80,83,83,83,83,83,83,40,51,63,69,69,69,74,74,77,77,77,77,34,46,54,63,63,63,69,69,71,74,74,74,17,23,34,43,46,46,51,51,54,57,60,60,17,23,31,40,43,46,51,51,54,57,60,60,9,9,20,23,31,40,46,49,51,54,57,57,6,6,14,20,29,37,43,49,51,54,54,54,3,6,14,20,29,37,43,49,51,54,54,54]],"HBAR":[47,[26,32,38,43,47,47,47,49,60,62,72,77,19,21,32,34,38,38,38,38,47,51,62,68,13,17,26,28,28,28,32,32,40,43,51,60,13,17,21,23,23,23,26,30,36,40,45,57,2,9,15,15,15,17,17,19,28,34,38,47,2,2,6,9,13,15,17,19,21,30,36,45,2,2,4,4,9,15,15,19,19,28,34,43,2,2,4,4,6,13,15,17,17,26,32,40]],"IMX":[42,[52,55,57,57,62,64,69,69,71,71,71,74,43,45,48,50,55,57,60,64,67,67,67,69,24,26,31,36,40,45,50,55,60,60,62,64,17,21,26,31,36,40,45,50,55,57,60,62,10,14,19,24,31,38,43,48,52,55,57,60,10,14,19,24,29,31,38,45,50,52,55,57,10,14,17,21,29,31,33,38,43,45,48,50,10,12,17,19,26,31,33,38,43,45,48,50]],"INJ":[52,[77,77,77,79,81,85,85,85,85,88,88,88,63,65,69,71,73,75,75,75,75,79,79,79,54,60,62,67,71,73,73,73,73,73,77,77,46,56,60,63,69,71,71,71,71,71,75,75,40,52,54,58,62,63,69,71,71,71,75,75,37,50,52,54,56,60,67,67,67,69,73,73,31,38,40,44,50,56,63,63,63,63,67,67,25,31,35,38,44,48,58,60,62,62,67,67]],"LINK":[44,[55,57,57,59,64,64,66,70,70,73,77,80,43,45,45,50,55,57,59,64,64,66,70,73,32,36,39,41,48,50,50,55,57,57,61,64,18,27,34,36,41,45,45,50,52,52,57,57,16,25,32,34,36,41,45,50,52,52,57,57,9,16,20,20,25,30,41,43,43,43,45,45,7,9,16,16,20,25,34,36,41,41,41,45,7,9,14,16,20,23,25,30,32,34,34,43]],"LTC":[52,[38,48,54,56,62,67,73,77,77,79,79,79,23,29,33,37,44,50,52,56,60,63,65,67,12,15,19,25,33,35,38,46,50,54,56,58,6,6,10,15,23,27,35,42,44,50,52,56,6,6,10,13,23,27,35,42,44,48,48,50,6,6,10,13,19,23,31,37,38,42,42,44,6,6,10,12,17,23,31,37,38,40,40,42,6,6,8,12,17,23,27,33,35,38,38,40]],"MANA":[42,[62,67,71,76,76,79,81,83,83,83,83,83,57,64,67,74,76,76,79,81,81,81,81,81,45,52,57,62,64,67,69,71,71,74,74,74,36,48,52,52,52,52,55,60,60,62,67,69,24,31,31,31,31,31,33,38,38,40,45,45,21,26,26,29,29,29,31,36,36,38,43,43,21,24,24,24,24,24,26,31,31,36,43,43,17,19,19,19,21,21,24,29,29,33,40,40]],"MATIC":[38,[42,45,50,55,58,58,58,58,58,58,58,58,26,32,39,45,47,47,47,47,47,47,47,47,21,29,37,42,45,45,45,47,47,47,47,47,16,26,37,42,45,45,45,47,47,47,47,47,13,26,34,39,45,45,45,47,47,47,47,47,8,21,32,37,45,45,45,47,47,47,47,47,8,18,29,37,45,45,45,47,47,47,47,47,8,18,29,37,42,42,42,45,47,47,47,47]],"NEAR":[50,[84,88,88,88,90,90,90,90,90,90,90,90,72,80,84,86,88,88,88,88,88,88,88,88,68,74,80,84,84,86,86,86,86,86,86,86,62,68,74,78,82,84,84,84,84,84,84,84,60,66,72,76,78,80,80,80,80,80,80,80,48,52,58,66,68,70,70,70,70,70,70,70,46,50,56,66,68,70,70,70,70,70,70,70,40,44,52,56,60,64,64,64,66,66,66,68]],"OP":[39,[49,54,62,67,67,69,74,74,74,77,77,77,36,41,51,59,62,62,69,72,72,74,74,74,31,36,46,51,56,56,59,64,67,69,69,69,18,26,33,36,41,46,49,54,59,62,62,62,15,23,28,33,38,44,46,51,56,62,62,62,13,18,26,28,33,38,41,46,51,56,56,56,13,15,23,26,28,31,36,44,46,51,51,51,10,10,13,15,18,23,28,36,38,44,44,44]],"PEPE":[56,[57,66,71,73,73,73,73,77,79,79,79,79,43,55,57,61,62,62,62,66,68,68,68,68,38,48,54,57,57,57,57,61,62,64,64,64,27,38,45,45,45,46,46,50,54,55,57,59,23,29,32,34,36,38,39,45,48,50,52,55,21,23,25,27,29,34,38,43,45,46,48,52,16,18,23,23,23,27,32,34,39,41,43,46,12,14,18,18,18,21,21,25,30,32,34,41]],"RENDER":[41,[54,54,56,61,61,63,68,71,73,73,73,73,46,46,46,51,56,61,66,68,71,71,71,71,32,34,34,39,46,49,54,61,63,63,63,63,24,24,27,34,39,46,51,56,63,63,63,63,15,15,22,32,37,44,49,54,61,61,61,61,15,15,17,24,29,39,44,44,54,54,54,54,12,15,17,24,27,34,39,41,49,49,49,51,7,12,15,20,24,29,37,39,44,44,44,46]],"SAND":[27,[41,41,41,41,41,41,41,44,44,48,56,56,30,30,30,30,30,30,30,33,33,33,41,44,26,26,26,26,26,26,26,30,30,30,33,41,22,22,22,22,22,22,22,26,26,26,26,37,22,22,22,22,22,22,22,26,26,26,26,33,22,22,22,22,22,22,22,22,22,26,26,33,19,22,22,22,22,22,22,22,22,26,26,30,19,22,22,22,22,22,22,22,22,26,26,30]],"SEI":[28,[64,64,75,75,79,79,79,79,82,86,86,89,57,61,61,68,71,75,79,79,82,86,86,86,50,57,57,61,64,68,71,75,79,82,82,86,43,50,50,54,61,64,64,75,79,82,82,86,32,39,43,46,54,64,64,75,75,79,82,86,32,39,39,43,46,61,61,71,71,75,79,82,29,36,36,39,39,57,57,68,68,71,75,79,25,32,32,32,32,46,54,64,68,71,75,79]],"SHIB":[41,[44,46,51,54,56,56,59,59,66,66,66,66,39,41,46,49,49,49,54,54,59,61,61,61,24,29,34,37,37,37,39,41,46,49,49,49,20,24,29,32,32,32,32,32,39,41,41,41,17,20,20,24,32,32,32,32,37,39,39,39,12,17,17,20,27,29,29,29,32,34,37,37,12,12,12,17,22,27,27,27,27,32,34,34,7,7,7,10,10,10,12,12,12,17,20,20]],"SOL":[46,[39,43,48,54,59,59,63,67,70,70,70,70,33,35,37,46,52,52,57,61,63,63,63,63,26,30,33,37,43,43,48,52,54,54,54,54,22,24,26,28,37,37,41,46,48,50,50,54,13,17,22,26,35,37,41,46,48,50,50,52,13,17,20,24,30,35,39,43,46,46,46,50,11,17,20,24,30,35,37,43,46,46,46,50,7,13,15,17,24,30,33,39,41,46,46,50]],"SUI":[41,[46,54,54,59,68,71,73,73,73,73,76,76,29,41,41,49,56,59,61,61,61,61,61,66,20,29,32,39,41,44,49,51,51,51,51,61,15,24,27,34,37,39,44,44,44,46,46,51,10,12,22,32,37,39,39,44,44,44,44,44,10,10,15,22,29,34,34,39,39,41,41,41,10,10,12,17,24,29,29,32,34,34,37,37,7,10,12,12,22,29,29,32,34,34,34,37]],"TON":[37,[51,54,54,54,57,62,62,62,65,68,73,76,38,38,43,43,43,46,51,51,54,57,62,65,32,32,35,35,38,38,41,43,46,46,51,54,16,22,30,30,32,32,32,38,41,41,46,49,5,8,14,16,19,19,19,27,30,30,35,38,3,5,8,11,11,11,11,19,24,24,24,32,3,5,5,5,5,5,5,14,19,19,19,19,3,5,5,5,5,5,5,14,19,19,19,19]],"UNI":[41,[78,78,78,80,80,80,83,85,85,85,85,85,66,66,68,68,68,71,73,76,78,80,83,83,59,61,63,63,66,68,71,73,76,78,80,80,54,59,61,61,63,68,71,73,76,76,80,80,49,51,59,61,63,68,71,71,76,76,80,80,39,44,51,54,59,63,68,71,73,73,78,78,32,39,49,51,54,61,63,68,68,68,68,68,29,39,46,51,54,59,61,66,68,68,68,68]],"VET":[50,[50,60,64,68,72,74,76,78,78,78,78,78,48,54,56,58,62,64,64,66,66,66,66,66,40,40,48,50,52,52,52,54,54,54,54,56,40,40,44,46,48,50,50,50,52,52,52,52,34,36,38,46,48,50,50,50,52,52,52,52,24,30,32,38,40,42,42,42,44,44,44,44,20,26,28,34,38,38,40,40,42,42,42,42,16,20,24,28,30,34,38,38,40,40,40,40]],"WIF":[37,[46,51,62,68,73,73,73,76,78,78,78,78,41,46,57,62,68,68,68,70,76,76,76,76,32,43,51,54,62,62,62,65,70,70,73,73,27,35,46,51,59,59,59,62,65,68,70,70,14,19,27,32,43,46,46,51,54,57,59,59,14,16,24,30,41,43,46,51,54,57,59,59,14,16,19,24,32,41,46,51,54,57,59,59,11,14,16,22,30,38,43,46,46,49,54,54]],"XLM":[40,[45,45,50,52,55,58,60,62,65,68,72,75,38,38,42,45,48,52,52,55,58,62,68,68,28,28,32,32,35,42,42,45,50,52,58,58,22,22,22,25,28,35,35,38,42,50,55,55,20,20,20,22,25,32,32,35,40,48,52,52,18,18,18,20,20,25,25,28,32,42,50,50,18,18,18,18,18,20,22,28,32,40,45,45,18,18,18,18,18,20,20,22,28,32,38,40]],"XRP":[44,[27,30,32,34,39,41,45,48,52,52,57,59,18,20,25,27,30,34,36,39,43,45,48,48,14,16,23,25,27,32,34,36,39,43,45,45,11,16,20,25,27,32,32,32,32,36,39,39,11,16,20,23,25,25,25,25,25,27,30,32,11,16,18,18,18,18,18,18,18,20,23,25,7,9,9,9,9,9,9,9,11,14,14,16,0,0,0,0,0,0,0,2,5,5,7,9]]}};
+  /* HONESTY-1 · baked odds are an in-sample table, not a forecast: say so
+     wherever the numbers appear, including beside BUY / TURN BUY. */
+  var NS_ODDS_LABEL='In-sample table \u00b7 11 May\u201324 Sep 2026 \u00b7 n=1,559 past BUYs \u00b7 no stop, no fees \u2014 not a forecast';
+  var TE_ODDS_LABEL='In-sample table \u00b7 1 Apr\u201324 Sep 2026 \u00b7 37 coins \u00b7 no stop, no fees \u2014 not a forecast';
   function nsCfgIndex(np,step){if(np===1)return 0;var s=Math.min(8,Math.max(2,Math.round(step)));return (np===2?1:8)+(s-2);}
   function nsClamp(v,lo,hi){v=Math.round(Number(v)||0);return v<lo?lo:v>hi?hi:v;}
   function nsOdds(T,D,np,step){
@@ -14129,16 +13802,16 @@
   /* C · one line under a BUY: how past BUYs did with your target and wait (bought all at once). */
   function nsOddsLine(ticker){
     var c=nsCfg(),o=nsOdds(c.T,c.D,1,0);if(!o)return '';
-    return '<div class="ns-oddsline">Past BUYs: <b>'+o.hit+'/100</b> reached +'+c.T+'% in '+c.D+'d \u00b7 random time '+o.rHit+' \u00b7 1 in 10 dipped <b>'+nsPct(o.deep10,0)+'</b></div>';
+    return '<div class="ns-oddsline">Past BUYs: <b>'+o.hit+'/100</b> reached +'+c.T+'% in '+c.D+'d \u00b7 random time '+o.rHit+' \u00b7 1 in 10 dipped <b>'+nsPct(o.deep10,0)+'</b> <span class="ns-mut">('+NS_ODDS_LABEL+')</span></div>';
   }
   function nsOddsPlain(ticker){
     var c=nsCfg(),o=nsOdds(c.T,c.D,1,0),a=nsCoinOdds(ticker,c.T,c.D),m=NS_ODDS&&NS_ODDS.meta;if(!o||!m)return '';
     var cmp=Math.abs(o.hit-o.rHit)<5?', <b>about the same</b>':o.hit>o.rHit?', a bit worse than BUY':', a bit better than BUY';
     return '<p class="ns-plain">In plain words: when the app showed BUY in the past (all '+m.coins+' coins), about <b>'+o.hit+' times out of 100</b> the price reached +'+c.T+'% within '+c.D+' days, typically in '+o.hitDays+' days. Buying at a random time did '+o.rHit+' out of 100'+cmp+'. In 1 trade out of 10 the price was '+nsPct(o.deep10)+' at its worst before the end.'+
       (a?' <span class="ns-mut">'+esc(ticker)+' alone: '+a.hit+' out of 100, from only '+a.n+' BUYs, so it could be luck.</span>':'')+
-      ' <span class="ns-mut">Based on '+m.n+' BUYs, '+esc(m.from)+' \u2013 '+esc(m.to)+', bought all at once, no fees. Change the target and wait in Sizer \u203a No stop.</span></p>';
+      ' <span class="ns-mut">'+NS_ODDS_LABEL+', bought all at once. Change the target and wait in Sizer \u203a No stop.</span></p>';
   }
-  function nsOddsShort(){var c=nsCfg(),o=nsOdds(c.T,c.D,1,0);return o?' Past BUYs: '+o.hit+' of 100 reached +'+c.T+'% within '+c.D+' days (random time '+o.rHit+').':'';}
+  function nsOddsShort(){var c=nsCfg(),o=nsOdds(c.T,c.D,1,0);return o?' Past BUYs: '+o.hit+' of 100 reached +'+c.T+'% within '+c.D+' days (random time '+o.rHit+'; '+NS_ODDS_LABEL+').':'';}
 
   /* B · BUY log, stored in settings so it follows the account. Newest first, capped. */
   var NS_LOG_MAX=200,nsLogFilter='all',nsSizerSeen={};
@@ -14361,7 +14034,7 @@
       '<p class="ns-mut">Random time: '+o.rHit+' of 100, average '+nsPct(o.rAvg,2)+'.'+(a?' '+esc(coin)+' alone (all at once): '+a.hit+' of 100, from only '+a.n+' BUYs, so it could be luck.':'')+'</p>'+
       '<div class="ns-kv"><span>Typical dip while holding</span><b class="ns-neg">'+nsPct(o.deepMed)+' \u00b7 \u2212'+gbp(dm)+'</b><span>Deep dip, 1 trade in 10</span><b class="ns-neg">'+nsPct(o.deep10)+' \u00b7 \u2212'+gbp(d10)+'</b>'+
         (c.np>1?'<span>Extra buys filled</span><b>'+o.both+' of 100 trades used the full budget</b>':'')+'</div>'+fit+
-      '<p class="ns-src">From '+o.n+' app BUYs on '+m.coins+' coins, '+esc(m.from)+' \u2013 '+esc(m.to)+', checked every 4 hours, no fees. Past results, not a promise.</p></div>';
+      '<p class="ns-src">'+NS_ODDS_LABEL+' ('+m.coins+' coins, checked every 4 hours). Past results, not a promise.</p></div>';
   }
   function nsOutPaint(){
     var c=nsCfg(),el=document.getElementById('ns-out');if(el)el.innerHTML=nsOutHtml();
@@ -14494,10 +14167,11 @@
   function tdSave(o){try{localStorage.setItem(TD_KEY,JSON.stringify(o));}catch(e){}}
   function tdOddsText(pos){
     var T=nsCfg().T,k=T<=4?3:T<=6?5:8,o=TD_ODDS[k];
-    if(pos==null)return 'Past turns: '+o[1]+' of 100 (upper half) reached +'+k+'% within 14 days.';
-    return pos>=75?'Past turns near the high: '+o[0]+' of 100 reached +'+k+'% within 14 days (waiting for the lower half: '+o[3]+').'
-      :pos>=50?'Past turns in the upper half: '+o[1]+' of 100 reached +'+k+'% within 14 days (waiting for the lower half: '+o[3]+').'
-      :'Past turns in the lower half: '+o[2]+' of 100 reached +'+k+'% within 14 days.';
+    var lab=' ('+TE_ODDS_LABEL+').';
+    if(pos==null)return 'Past turns: '+o[1]+' of 100 (upper half) reached +'+k+'% within 14 days'+lab;
+    return pos>=75?'Past turns near the high: '+o[0]+' of 100 reached +'+k+'% within 14 days (waiting for the lower half: '+o[3]+')'+lab
+      :pos>=50?'Past turns in the upper half: '+o[1]+' of 100 reached +'+k+'% within 14 days (waiting for the lower half: '+o[3]+')'+lab
+      :'Past turns in the lower half: '+o[2]+' of 100 reached +'+k+'% within 14 days'+lab;
   }
   function tdCheck(ticker){
     try{
@@ -14566,7 +14240,7 @@
     return out;
   }
   function teOddsText(pos){var T=nsCfg().T,k=T<=4?3:T<=6?5:8,o=TE_ODDS[k],hi=pos!=null&&pos>=75;
-    return 'Past turn entries '+(hi?'near the high':'in the upper half')+': '+(hi?o[0]:o[1])+' of 100 reached +'+k+'% within 14 days (normal BUY odds don\u2019t apply). 1 in 10 dipped about \u221215% first.';}
+    return 'Past turn entries '+(hi?'near the high':'in the upper half')+': '+(hi?o[0]:o[1])+' of 100 reached +'+k+'% within 14 days (normal BUY odds don\u2019t apply). 1 in 10 dipped about \u221215% first. ('+TE_ODDS_LABEL+'.)';}
   function teApply(res,x){
     var tr=computeTrend(x.closes||[]);
     res.chipInfo={loc:x.tape.locPct,rsi:x.tape.rsi,hour:x.tape.hourRsi,gap:tr.sma7!=null&&tr.sma14?(tr.sma14-tr.sma7)/tr.sma14*100:null,rr:x.out.rewardRisk,minRr:Number(state.settings.minRr)||1.5};
@@ -14748,8 +14422,7 @@
     var now=new Date().toISOString();store.events.push({algorithm:TREND_VERSION,coin:key,observedAt:now,kind:prior?'OBSERVATION':'BASELINE',code:o.code,trend:o.trend,watch:o.watch,reason:o.reason,barAt:o.barAt,pivotConfirmedAt:o.confirmedAt,reference:o.reference,previousReference:o.priorReference,fetchAt:m.lastFetchedAt||null,entry:'NOT_EVALUATED_SCOUT',blocked:[],acknowledgedAt:null,evidence:{lastClose:c.ready?Number(c.prices[c.prices.length-1]):null,ema20:c.ready?Number(c.ema[c.ema.length-1]):null,chartLow:c.ready&&c.low?c.low.px:null,chartHigh:c.ready&&c.high?c.high.px:null,price:row.price,higherLow:c.ready?!!c.hl:null}});
     store.coins[key]={identity:identity,code:o.code,reference:o.reference||o.priorReference,watch:o.watch,observedAt:now,barAt:o.barAt};trendPersist();
   }
-  function triageMatches(rows){var q=triageQuery.trim().toLowerCase();return rows.filter(function(r){return (triageFilter==='all'||triageFilter==='review'&&r.review||triageFilter==='quality'&&!r.context.ready||triageFilter==='draft'&&r.mismatch||triageFilter==='gates'&&scoutGateMarkup(r)&&r.ready&&r.ready.state==='ready')&&(triageKind==='any'||r.kind===triageKind)&&(!triageFav||state.settings.watchlist.indexOf(r.pair.ticker)>=0)&&(!q||(r.pair.ticker+' '+r.pair.name+' '+r.watch).toLowerCase().indexOf(q)>=0);}).sort(function(a,b){if(triageSort==='az')return a.pair.ticker.localeCompare(b.pair.ticker);if(triageSort==='change')return (b.change==null?-Infinity:b.change)-(a.change==null?-Infinity:a.change)||a.pair.ticker.localeCompare(b.pair.ticker);if(triageSort==='green'){var gr=function(r){var g=r.ready||(r.ready=scoutReadiness(r,null));return (g&&g.judged?g.pass:-1);};return gr(b)-gr(a)||a.pair.ticker.localeCompare(b.pair.ticker);}
-var rank=function(r){return r.review?r.kind==='turn'?0:1:r.context.ready?2:3;};return rank(a)-rank(b)||a.pair.ticker.localeCompare(b.pair.ticker);});}
+  /* HONESTY-1 · shadowed first triageMatches deleted; the live one is the unifiedScoutMatches wrapper below. */
 /* ======================= COIN-STATE-TONE-1 =======================
    One colour language for state, used by the coin record, the Scout rows and the
    coin-focus rows. It extends the four tones the market climate already uses
@@ -15371,46 +15044,10 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   function triageFocusToggleDensity(){
     triageFocusDensity=triageFocusDensity==='compact'?'comfortable':'compact';triageFocusUpdate(unifiedScoutMatches(triageCache),unifiedScoutScope==='find'?unifiedScoutFindPairs():[]);
   }
-  function renderTriage(){
-    var compact=scoutPhoneLayout();
-    var head=compact
-      ? '<header class="triage-head triage-head-compact"><div><div class="triage-kicker">Scout · list-first review</div><h2>Scout</h2><p>'+libraryPairs().length+' saved records · evidence stays inside each row.</p></div><div class="triage-head-tools"><button type="button" class="triage-plans-button" data-action="plans-jump">Plans <b>'+normalisePlans(state.plans).length+'</b></button></div></header><div class="triage-compact-notice"><b>Observe first</b><span>Watch cues are not entry approval.</span></div>'
-      : '<header class="triage-head"><div><div class="triage-kicker">Scout · unified coin workspace</div><h2>Coin Desk</h2><p>One record per coin: discover, test the evidence, shortlist, and open the existing workspace. Watch cues are not entry approval.</p></div><button type="button" class="triage-plans-button" data-action="plans-jump">Plans <b>'+normalisePlans(state.plans).length+'</b></button></header><div class="triage-method"><span><b>One source of truth</b> saved · shortlisted · found are record states</span><span><b>Scientific loop</b> observe → test → practical next action</span><span><b>Feasibility</b> freshness · coverage · source shown before promotion</span></div><div class="triage-stats"><button type="button" data-action="triage-scope" data-scope="shortlist"><b id="triage-count-review">—</b> Shortlist <small>quick review set</small></button><button type="button" data-action="triage-filter" data-filter="quality"><b id="triage-count-quality">—</b> Needs attention <small>stale or incomplete</small></button><button type="button" data-action="triage-filter" data-filter="ready"><b id="triage-count-ready">—</b> Research ready <small>usable evidence</small></button><button type="button" data-action="triage-scope" data-scope="all"><b id="triage-count-all">—</b> All coins <small>one saved inventory</small></button><span id="triage-count-draft" hidden>0</span></div>';
-    var countCache=compact?'<div class="triage-count-cache" hidden><span id="triage-count-review">0</span><span id="triage-count-quality">0</span><span id="triage-count-ready">0</span><span id="triage-count-all">0</span><span id="triage-count-draft">0</span></div>':'';
-    return '<section class="triage-page '+(compact?'triage-compact-page':'')+(compact&&triageFocusHeaderMode==='auto'?' foldable':'')+'"><div id="triage-scrim" hidden data-action="triage-close"></div>'+head+countCache+'<div class="triage-layout"><section class="triage-scanner"><div class="triage-tools"><div class="triage-mode-tabs" role="tablist" aria-label="Coin record scope"><button type="button" data-action="triage-scope" data-scope="shortlist" role="tab">Shortlist</button><button type="button" data-action="triage-scope" data-scope="all" role="tab">All coins</button><button type="button" data-action="triage-scope" data-scope="find" role="tab">Find / add</button></div><div class="triage-search"><input id="triage-search" type="search" placeholder="Search once: symbol, name or watch state…" aria-label="Search Scout" value="'+esc(triageQuery)+'"><button type="button" data-action="triage-clear" aria-label="Clear Scout search">×</button></div><div class="triage-filters"><button type="button" data-action="triage-filter" data-filter="all">All</button><button type="button" data-action="triage-filter" data-filter="quality">Needs attention</button><button type="button" data-action="triage-filter" data-filter="ready">Research ready</button><button type="button" data-action="triage-filter" data-filter="starred">★ Starred</button><button type="button" data-action="triage-filter" data-filter="locked">🔒 Locked</button><span class="triage-filter-divider"></span><button type="button" data-action="triage-kind" data-kind="any">All cues</button><button type="button" data-action="triage-kind" data-kind="turn">Turn</button><button type="button" data-action="triage-kind" data-kind="hold">Continuation</button><select id="triage-sort" aria-label="Sort Scout"><option value="priority">Review priority</option><option value="az">Symbol A–Z</option><option value="change">24h change</option></select></div></div><div class="triage-scanbar"><span id="triage-scan-status"></span><button id="triage-refresh" type="button" data-action="triage-refresh">Refresh visible</button><button id="triage-all" type="button" data-action="triage-all">Refresh all saved</button><button id="triage-retry" type="button" data-action="triage-retry">Retry failed</button><button id="triage-resume" type="button" data-action="triage-resume" hidden>Resume queue</button><button id="triage-cancel" type="button" data-action="triage-cancel">Cancel queued</button></div><div class="triage-columns"><span>Coin / price</span><span>Signal / evidence</span><span>24h / location</span><span>Evidence health</span><span></span></div><div id="triage-rows" tabindex="0" aria-label="Scout coin records"></div><footer id="triage-result-count"></footer></section><div id="triage-inspector-host"></div></div><p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and can use two concurrent Peeks. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p></section>';
-  }
-  function triageUpdate(record){
-    if(page!=='scout'||!document.getElementById('triage-rows'))return;
-    smartQueueLoad();
-    triageCache=libraryPairs().map(function(p){return triageSnapshot(p,record!==false);});var rows=triageMatches(triageCache),el=document.getElementById('triage-rows');triageScroll=el.dataset.ready?el.scrollTop:triageScroll;el.dataset.ready='1';
-    var active=document.activeElement,focusTicker=el.contains(active)&&active.getAttribute('data-ticker');
-    document.getElementById('triage-count-review').textContent=triageCache.filter(function(r){return r.review;}).length;document.getElementById('triage-count-all').textContent=triageCache.length;document.getElementById('triage-count-quality').textContent=triageCache.filter(function(r){return !r.context.ready;}).length;document.getElementById('triage-count-draft').textContent=triageCache.filter(function(r){return r.mismatch;}).length;
-    document.querySelectorAll('[data-action="triage-filter"]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.filter===triageFilter);});document.querySelectorAll('[data-action="triage-kind"]').forEach(function(b){b.setAttribute('aria-pressed',b.dataset.kind===triageKind);});document.querySelector('[data-action="triage-fav"]').setAttribute('aria-pressed',triageFav);document.getElementById('triage-sort').value=triageSort;
-    el.innerHTML=rows.map(function(r){
-      var c=r.pair,scanPending=r.scanStatus&&r.scanStatus!=='done',scanFailed=r.scanStatus==='failed';
-      var trendLabel=scanFailed?'Outdated':scanPending?'Refreshing…':r.context.ready?r.observation.trend:'Unknown';
-      var dataLabel=scanFailed?'Refresh failed':scanPending?'Current Peek pending':r.context.ready?'Hourly ready':'Needs data';
-      var freshnessLabel=scanFailed?'Cached · not current':scanPending?'Cached · awaiting refresh':r.fresh.label;
-      var currentChange=!scanPending&&!scanFailed&&r.change!=null;
-      var changeText=currentChange?(r.change>=0?'+':'')+num(r.change,1)+'%':'—';
-      return '<button type="button" class="triage-row'+(triageSelected===c.ticker?' selected':'')+'" data-action="triage-inspect" data-ticker="'+esc(c.ticker)+'" aria-label="Inspect '+esc(c.name)+'"><span><b>'+esc(c.ticker)+(state.settings.watchlist.indexOf(c.ticker)>=0?' ★':'')+'</b><small>'+esc(r.price>0&&(r.book.market.lastFetchedAt||r.book.market.quoteAt)?priceGbp(r.price,4):'Not fetched')+'</small></span><span><b>'+esc(trendLabel)+'</b><small>'+esc((r.mismatch?'Draft discrepancy · ':'')+r.watch)+'</small>'+r.pos.chip+'</span><span class="triage-change '+(currentChange&&r.change>0?'up':currentChange&&r.change<0?'down':'')+'">'+esc(changeText)+'<small>'+esc(freshnessLabel)+'</small>'+r.pos.midTag+'</span><span class="triage-data">'+esc(dataLabel)+'<small>'+esc(scanFailed?'Previous cue withheld':scanPending?'Not current':'Not evaluated')+'</small></span></button>';
-    }).join('')||'<p class="triage-empty">No matching coins for this view. <button type="button" data-action="triage-filter" data-filter="all">Show all saved coins</button> or choose Data needs attention. No result is also useful information.</p>';
-    el.scrollTop=triageScroll;if(focusTicker){var match=Array.prototype.slice.call(el.querySelectorAll('[data-ticker]')).find(function(b){return b.dataset.ticker===focusTicker;});if(match)match.focus({preventScroll:true});else document.getElementById('triage-search').focus({preventScroll:true});}
-    document.getElementById('triage-result-count').textContent=rows.length+' shown / '+triageCache.length+' saved · select to inspect, not switch';
-    var scanStatus=document.getElementById('triage-scan-status');if(scanStatus)scanStatus.textContent=triageQueueText();
-    var locked=!canCloud()||busy||!!(scoutPeekCount()+scoutPeekQueue.length),counts=triageJobCounts();
-    var refresh=document.getElementById('triage-refresh');refresh.disabled=locked||!rows.length;if(!refresh.dataset.minimalHeader)refresh.textContent='Refresh filtered · '+rows.length;
-    var all=document.getElementById('triage-all');all.disabled=locked||!triageCache.length;all.textContent='Refresh all saved · '+triageCache.length;
-    var retry=document.getElementById('triage-retry');retry.disabled=locked||!counts.failed;retry.textContent='Retry failed · '+counts.failed;
-    var resume=document.getElementById('triage-resume');resume.hidden=true;resume.disabled=true;resume.textContent='Continuing automatically';
-    document.getElementById('triage-cancel').disabled=!scoutPeekQueue.length;
-    if(!triageSelected&&rows.length)triageSelected=rows[0].pair.ticker;triageRenderInspector();
-  }
-  function triageInspectorHtml(r){if(!r)return '<p class="triage-empty">Select a coin to inspect it without changing your active workspace.</p>';var d=r.book.sizer||{},o=r.observation,c=r.context;
-    return '<header><div><h3 id="triage-inspector-title">'+esc(r.pair.ticker)+'</h3><small>'+esc(r.pair.name)+'</small></div><button type="button" data-action="triage-star" data-ticker="'+esc(r.pair.ticker)+'" aria-label="Toggle favourite" aria-pressed="'+(state.settings.watchlist.indexOf(r.pair.ticker)>=0)+'">'+(state.settings.watchlist.indexOf(r.pair.ticker)>=0?'★':'☆')+'</button><button type="button" class="triage-inspector-close" data-action="triage-close" aria-label="Close inspector">×</button></header><div class="triage-inspector-price">'+esc(r.price>0&&(r.book.market.lastFetchedAt||r.book.market.quoteAt)?priceGbp(r.price,4):'Not fetched')+'</div><small>'+esc(r.fresh.label+' · fetched '+(r.book.market.lastFetchedAt||'never'))+'</small><section><label>Trend / watch</label><b>'+esc(r.watch)+'</b><p>'+esc(c.ready?c.say:c.say||'Need validated hourly history.')+'</p><small>'+esc('Hourly observation '+(o.barAt||'unavailable')+' · pivot confirmed '+(o.confirmedAt||'unavailable'))+'</small></section><section><label>Continuation evidence</label><b>'+esc(contLabel(r.continuation.code))+'</b><p>'+esc('Reference '+(r.continuation.trigger?priceGbp(r.continuation.trigger,4):'unavailable')+' · boundary '+(r.continuation.cap?priceGbp(r.continuation.cap,4):'unavailable')+'. No continuation GO.')+'</p></section><button type="button" data-action="pc-open" data-ticker="'+esc(r.pair.ticker)+'">Pattern context & history</button><section><label>Entry / draft audit</label><b>'+esc(r.mismatch?'Draft discrepancy · inspect before relying on gates':'Entry not evaluated in Scout')+'</b><p>'+esc(r.draftKnown?'Stored entry '+priceGbp(Number(d.entry)||0,4)+(r.gap!=null?' · '+num(r.gap,1)+'% from quote.':' · invalid value.'):'No stored draft entry. Opening a workspace may create its existing sample draft; verify before use.')+'</p><p>A gap above 15% is an audit flag, not a trade rule. A deliberate resting limit can trigger it. Stale quotes do not produce this comparison. No draft is rewritten.</p></section><button type="button" data-action="triage-refresh-one" data-ticker="'+esc(r.pair.ticker)+'"'+(!canCloud()||busy||scoutPeekCount()||scoutPeekQueue.length?' disabled':'')+'>Refresh this coin</button><div class="triage-inspector-actions"><button type="button" data-action="triage-open" data-page-target="sizer" data-ticker="'+esc(r.pair.ticker)+'">Open Sizer</button><button type="button" data-action="triage-open" data-page-target="market" data-ticker="'+esc(r.pair.ticker)+'">Open Market</button></div><small>Inspection is read-only. Open Sizer or Open Market above switches the active workspace to '+esc(r.pair.ticker)+'. No market request is sent by inspection.</small>';
-  }
-  function triageRenderInspector(){var host=document.getElementById('triage-inspector-host');if(!host)return;var row=triageCache.filter(function(r){return r.pair.ticker===triageSelected;})[0];var panel=document.getElementById('triage-inspector');if(!panel){host.innerHTML='<aside id="triage-inspector" class="triage-inspector"></aside>';panel=document.getElementById('triage-inspector');}var active=document.activeElement,was=panel.contains(active),action=was&&active.getAttribute('data-action'),scroll=panel.scrollTop;var rBody=panel.querySelector('.triage-record-body');panel.innerHTML=triageInspectorHtml(row);
-    var rBody2=panel.querySelector('.triage-record-body');if(rBody2)rBody2.scrollTop=(rBody?rBody.scrollTop:scroll);else panel.scrollTop=scroll;if(was){var focus=panel.querySelector('[data-action="'+action+'"]');if(focus)focus.focus({preventScroll:true});}if(triageSheet){panel.classList.add('sheet');panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true');panel.setAttribute('aria-labelledby','triage-inspector-title');['.triage-scanner','.triage-stats','.nav','#budget','.triage-head'].forEach(function(s){var el=document.querySelector(s);if(el)el.inert=true;});var scrimEl=document.getElementById('triage-scrim');if(scrimEl)scrimEl.hidden=false;if(triageFocusMode){var fboxEl=document.getElementById('triage-focus');if(fboxEl)fboxEl.inert=true;}}}
+  /* HONESTY-1 · shadowed first renderTriage/triageUpdate/triageInspectorHtml/
+     triageRenderInspector deleted (40 lines); the live definitions are the
+     later ones (function declarations: last wins). triageInspect/triageClose
+     below are the only definitions and stay. */
   function triageInspect(ticker){
     /* COIN-FOCUS-INSPECT-1 · inspecting a coin from inside coin focus used to close the
        overlay and drop the user back on Scout. Stay put instead: select the coin and open
@@ -16254,7 +15891,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     else if(a==='triage-refresh')triageStart('filtered');
     else if(a==='triage-all')triageStart('all');
     else if(a==='triage-retry')triageStart('retry');
-    else if(a==='triage-refresh-one')triageStart('one',t);
+    else if(a==='triage-refresh-one')triageFocusRefreshOne(t);   /* HONESTY-1: during a run this says so instead of silently doing nothing */
     else if(a==='triage-resume'&&Date.now()>=triagePauseUntil){triagePaused=false;drainScoutPeekQueue();}
     else if(a==='triage-cancel')triageCancelQueue();
     else if(a==='srp-jump'){scoutJumpToCoin(t);}
@@ -16480,7 +16117,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         window.marketHybridInitScrollListener();
       }
       else if (page === "scout") main.innerHTML = command + renderTriage();
-      else if (page === "trend") main.innerHTML = banner + command + renderTrend();
+      else if (page === "trend") main.innerHTML = banner + command + trustBannersHtml() + renderTrend();
       else if (page === "manual") main.innerHTML = banner + command + renderManual();
       else if (page === "updates") main.innerHTML = banner + command + renderUpdates();
       else main.innerHTML = banner + command + renderSettings();
@@ -16597,19 +16234,6 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     a.click();
   }
 
-  document.addEventListener("input", function (e) {
-    if (e.target && e.target.id === "wl-search") {
-      watchlistQuery = e.target.value || "";
-      if (watchlistMode === "find") scheduleFindSearch();
-      else if ((watchlistMode === "seats" || watchlistMode === "scout") && String(watchlistQuery).trim() &&
-          watchlistMode === "seats") {
-        watchlistMode = "find";
-        scheduleFindSearch();
-      } else {
-        syncWatchlistUi();
-      }
-    }
-  });
 
   document.addEventListener("click", function (e) {
     var tipTarget = tipPressTarget(e.target);
@@ -16931,37 +16555,14 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       page="scout";
       unifiedScoutScope="all";
       render();
-    } else if (action === "close-watchlist") {
-      closeWatchlist();
-    } else if (action === "toggle-watchlist-full") {
-      setWatchlistFull(!watchlistFull);
-    } else if (action === "wl-mode") {
-      setWatchlistMode(btn.getAttribute("data-wl-mode"));
     } else if (action === "scout-select") {
       var pick = btn.getAttribute("data-ticker") || "";
       scoutSelected = scoutSelected === pick ? "" : pick;
       syncWatchlistUi();
     } else if (action === "scout-peek") {
       if (!btn.disabled) enqueueScoutPeek(btn.getAttribute("data-ticker"));
-    } else if (action === "scout-peek-all") {
-      if (!btn.disabled) runScoutPeekAllVisible();
-    } else if (action === "scout-mood") {
-      setScoutMood(btn.getAttribute("data-mood"));
     } else if (action === "scout-active") {
       scoutMakeActive(btn.getAttribute("data-ticker"));
-    } else if (action === "watchlist-card" || action === "toggle-watchlist") {
-      if (!btn.disabled) handleWatchlistCard(btn.getAttribute("data-ticker"));
-    } else if (action === "watchlist-add-custom") {
-      addCustomCoinFromSheet();
-    } else if (action === "watchlist-clear-custom") {
-      var wt = document.getElementById("wl-ticker");
-      var wi = document.getElementById("wl-id");
-      var ws = document.getElementById("wl-sample");
-      if (wt) wt.value = "";
-      if (wi) wi.value = "";
-      if (ws) ws.value = "";
-      watchlistToast = "";
-      syncWatchlistUi();
     } else if (action === "set-stage") {
       var staged = tradeById(btn.getAttribute("data-id"));
       if (staged && staged.exit == null) {
@@ -17535,23 +17136,10 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     else if(a==='library-open')scoutMakeActive(ticker);
     else if(a==='library-save')saveFoundCoin(ticker);
     else if(a==='library-peek')enqueueScoutPeek(ticker);
-    else if(a==='library-details'){libraryDetailTicker=libraryDetailTicker===ticker?null:ticker;syncWatchlistUi();}
-    else if(a==='library-clear'){watchlistQuery='';document.getElementById('wl-search').value='';if(watchlistMode==='find')scheduleFindSearch();syncWatchlistUi();document.getElementById('wl-search').focus();}
-    else if(a==='library-density'){libraryRoomy=!libraryRoomy;b.setAttribute('aria-pressed',libraryRoomy);syncWatchlistUi();}
     else if(a==='library-cancel')triageCancelQueue();
   },true);
-  document.addEventListener('change',function(e){if(e.target.id==='library-sort'){librarySort=e.target.value;syncWatchlistUi();document.getElementById('wl-catalog').scrollTop=0;}});
   window.addEventListener('resize',function(){syncWatchlistUi();fitCoinNavigation();});
   if(document.fonts&&document.fonts.ready)document.fonts.ready.then(fitCoinNavigation);
-  document.addEventListener('keydown',function(e){
-    if(!watchlistOpen||window.matchMedia('(min-width: 1180px)').matches)return;
-    if(e.key==='Escape'){closeWatchlist();var toggle=document.querySelector('.coin-library-toggle');if(toggle)toggle.focus();return;}
-    if(e.key==='Tab'){
-      var items=Array.prototype.slice.call(document.querySelectorAll('#watchlist-sheet button:not([disabled]),#watchlist-sheet input, #watchlist-sheet select, #watchlist-sheet summary')).filter(function(el){return el.getClientRects().length;});
-      if(!items.length)return;var first=items[0],last=items[items.length-1];
-      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
-    }
-  });
 
   // Quick navigation is independent of Library management and market requests.
   var quickSwitchOpen=false,quickSwitchFilter='all',quickSwitchQuery='',quickSwitchLimit=60;
@@ -17599,7 +17187,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     closeWatchlist();hidePillPop();
     quickSwitchOpen=true;quickSwitchFilter='all';quickSwitchQuery='';quickSwitchLimit=60;
     var root=document.getElementById('quick-switch-root');root.hidden=false;
-    quickSwitchBackground=Array.prototype.map.call(document.querySelectorAll('.app,#watchlist-root,#coach,#pill-pop'),function(el){var old=el.inert;el.inert=true;return {el:el,inert:old};});
+    quickSwitchBackground=Array.prototype.map.call(document.querySelectorAll('.app,#coach,#pill-pop'),function(el){var old=el.inert;el.inert=true;return {el:el,inert:old};});
     quickSwitchOldOverflow=document.documentElement.style.overflow;document.documentElement.style.overflow='hidden';
     document.getElementById('quick-switch-list').scrollTop=0;renderQuickSwitch();
     // Avoid summoning the mobile keyboard until the user chooses to search.
@@ -17853,8 +17441,13 @@ function triageUnfoldHtml(r, o){
   function ddInfo(r){
     try{
       if(!r||r.scanStatus&&r.scanStatus!=='done')return null;
+      /* HONESTY-1 · DIP% needs fresh evidence: a stale quote or an hourly
+         window that ended hours ago is not a current 7-day high. */
+      if(r.fresh&&r.fresh.stale)return null;
       var m=r.book&&r.book.market,rows=m&&m.hourlyOhlc,p=Number(r.price);
       if(!Array.isArray(rows)||rows.length<160||!(p>0))return null;
+      var lastAt=nsBarMs(rows[rows.length-1]&&rows[rows.length-1][0]);
+      if(!(lastAt>0)||Date.now()-lastAt>3*3600000||lastAt-Date.now()>3600000)return null;
       var hi=0,hiAt=null;rows.forEach(function(b){var h=Number(b&&b[2]);if(h>hi){hi=h;hiAt=b[0];}});
       if(!(hi>0))return null;
       var off=(p/hi-1)*100;
@@ -17864,7 +17457,7 @@ function triageUnfoldHtml(r, o){
   function ddTagHtml(d){var n=Math.floor(Math.abs(d.off));return d?'<span class="dd-tag" title="'+n+'% under the 7-day high \u00b7 tap the row for details">DIP '+n+'%</span>':'';}
   function ddWhyHtml(d){
     var t=new Date(d.hiAt),day=isFinite(t.getTime())?', '+t.toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'}):'';
-    return '<p class="dd-why"><b>Deep dip</b>: '+Math.abs(d.off).toFixed(1)+'% under the 7-day high ('+esc(scoutPx(d.hi))+day+'). Past deep dips (15%+): <b>80/100 reached +5% in 14d</b> \u00b7 any time 69 \u00b7 <b>1 in 10 fell another 16.5%</b> first. <small>Information only: checks and verdict unchanged.</small></p>';
+    return '<p class="dd-why"><b>Deep dip</b>: '+Math.abs(d.off).toFixed(1)+'% under the 7-day high ('+esc(scoutPx(d.hi))+day+'). Past deep dips (15%+): <b>80/100 reached +5% in 14d</b> \u00b7 any time 69 \u00b7 <b>1 in 10 fell another 16.5%</b> first. <small>Information only: checks and verdict unchanged. In-sample past test \u00b7 Apr\u2013Oct 2026 \u00b7 37 coins \u00b7 no stop, fees not counted \u2014 not a forecast.</small></p>';
   }
   /* /DEEP-DIP-1 */
   /* PORTFOLIO-UPGRADES-1 · helper functions for health bar, context badge, progress bar, exit button */
@@ -17969,13 +17562,17 @@ function triageUnfoldHtml(r, o){
   /* TIMEFRAME-ALIGNMENT-1 · helper functions for daily trend badge and alignment score */
   
   /**
-   * Calculate daily trend direction from state.closes
-   * Uses last 5 daily closes to determine if trend is up or down
+   * HONESTY-1 · daily trend direction from THIS ROW's own book closes.
+   * It used to read state.closes (the coin open in Sizer), so every Scout
+   * row wore the active coin's arrow. No fetched closes = no badge.
    * Returns: 'up', 'down', or 'flat'
    */
-  function pfDailyTrend(){
-    if(!state.closes || state.closes.length < 5) return 'flat';
-    var closes = state.closes.slice(-5);
+  function pfDailyTrend(r){
+    var book = r && r.book, m = (book && book.market) || {};
+    if(!book || !Array.isArray(book.closes) || book.closes.length < 5) return 'flat';
+    if(!(Number(m.price) > 0) || !(Date.parse(m.lastFetchedAt) > 0 || Date.parse(m.quoteAt) > 0)) return 'flat';
+    if(r.fresh && r.fresh.stale) return 'flat';
+    var closes = book.closes.slice(-5);
     var ups = 0, downs = 0;
     for(var i = 1; i < closes.length; i++){
       if(closes[i] > closes[i-1]) ups++;
@@ -18004,7 +17601,7 @@ function triageUnfoldHtml(r, o){
    * Returns: 0, 1, or 2 (number of timeframes aligned in same direction)
    */
   function pfTimeframeAlignment(r){
-    var daily = pfDailyTrend();
+    var daily = pfDailyTrend(r);
     var hourly = pfHourlyTrend(r);
     if(daily === 'flat' || hourly === 'flat') return 1;
     if(daily === hourly) return 2;
@@ -18016,7 +17613,7 @@ function triageUnfoldHtml(r, o){
    * Shows "↑ 2/2" (green) or "↓ 0/2" (red) - combines daily trend + alignment
    */
   function pfTimeframeBadge(r){
-    var daily = pfDailyTrend();
+    var daily = pfDailyTrend(r);
     if(daily === 'flat') return '';
     var score = pfTimeframeAlignment(r);
     var arrow = daily === 'up' ? '↑' : '↓';
@@ -18539,10 +18136,10 @@ function triageUnfoldHtml(r, o){
         '<div class="triage-columns"><span>Coin / price</span><span>Signal / evidence</span><span>24h / location</span><span>Evidence health</span><span></span></div>'+
         '<div id="triage-rows" tabindex="0" aria-label="Scout coin records"></div>'+
         '<footer id="triage-result-count"></footer></section><div id="triage-inspector-host"></div></div>'+
-        '<p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and can use two concurrent Peeks. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p>'+
+        '<p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and runs one coin at a time. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p>'+
         triageFocusOverlayHtml()+'</section>';
     }
-    return '<section class="triage-page"><div id="triage-scrim" hidden data-action="triage-close"></div>'+head+countCache+'<div class="triage-layout"><section class="triage-scanner">'+tools+status+'<div class="triage-columns"><span>Coin / price</span><span>Signal / evidence</span><span>24h / location</span><span>Evidence health</span><span></span></div><div id="triage-rows" tabindex="0" aria-label="Scout coin records"></div><footer id="triage-result-count"></footer></section><div id="triage-inspector-host"></div></div><p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and can use two concurrent Peeks. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p></section>';
+    return '<section class="triage-page"><div id="triage-scrim" hidden data-action="triage-close"></div>'+head+countCache+'<div class="triage-layout"><section class="triage-scanner">'+tools+status+'<div class="triage-columns"><span>Coin / price</span><span>Signal / evidence</span><span>24h / location</span><span>Evidence health</span><span></span></div><div id="triage-rows" tabindex="0" aria-label="Scout coin records"></div><footer id="triage-result-count"></footer></section><div id="triage-inspector-host"></div></div><p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and runs one coin at a time. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p></section>';
   }
   function triageUpdate(record){
     if(page!=='scout'||!document.getElementById('triage-rows'))return;

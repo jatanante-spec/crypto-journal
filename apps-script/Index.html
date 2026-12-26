@@ -35,55 +35,6 @@
     <div id="pill-pop" hidden>
       <div class="pill-pop-card" id="pill-pop-card" role="dialog" aria-modal="false"></div>
     </div>
-    <div id="watchlist-root" hidden>
-      <div class="watchlist-scrim" data-action="close-watchlist"></div>
-      <div class="watchlist-sheet strip" id="watchlist-sheet" data-mood="ink" role="dialog" aria-modal="true" aria-labelledby="wl-title">
-        <div class="watchlist-grab" aria-hidden="true"></div>
-        <div class="watchlist-head">
-          <h2 id="wl-title">Scout <span id="wl-seats" class="wl-seats">0 / 8</span></h2>
-          <div class="watchlist-head-actions">
-            <button type="button" class="watchlist-expand" id="wl-expand" data-action="toggle-watchlist-full" aria-label="Full screen" title="Full screen">⤢</button>
-            <button type="button" class="watchlist-x" data-action="close-watchlist" aria-label="Close">×</button>
-          </div>
-        </div>
-        <div class="wl-mode-tabs" id="wl-mode-tabs">
-          <button type="button" data-action="wl-mode" data-wl-mode="scout" class="on">Scout</button>
-          <button type="button" data-action="wl-mode" data-wl-mode="seats">Seats</button>
-          <button type="button" data-action="wl-mode" data-wl-mode="library">Library</button>
-          <button type="button" data-action="wl-mode" data-wl-mode="find">Find</button>
-        </div>
-        <div class="wl-tools">
-          <input class="watchlist-search" id="wl-search" type="search" placeholder="Filter…" autocomplete="off" />
-          <button type="button" class="wl-peek-all" id="wl-peek-all" data-action="scout-peek-all" hidden>Peek all</button>
-        </div>
-        <div class="wl-mood" id="wl-mood" hidden>
-          <span class="wl-mood-label">Mood</span>
-          <button type="button" data-action="scout-mood" data-mood="ink">Ink</button>
-          <button type="button" data-action="scout-mood" data-mood="slate">Slate</button>
-          <button type="button" data-action="scout-mood" data-mood="paper">Paper</button>
-        </div>
-        <p class="wl-legend" id="wl-legend" hidden>
-          <span><i class="book"></i>Book</span>
-          <span><i class="peek"></i>Peek</span>
-          <span><i class="none"></i>Empty</span>
-          <span class="wl-legend-note">· tape skim · not Gates</span>
-        </p>
-        <div class="watchlist-catalog" id="wl-catalog"></div>
-        <p class="watchlist-toast" id="wl-toast"></p>
-        <details class="watchlist-adv">
-          <summary>Custom coin (advanced)</summary>
-          <div class="watchlist-adv-grid">
-            <label>Ticker<input id="wl-ticker" placeholder="MANA" maxlength="12" /></label>
-            <label>Sample £<input id="wl-sample" placeholder="0.28" inputmode="decimal" /></label>
-            <label class="full">CoinGecko id<input id="wl-id" placeholder="decentraland" /></label>
-          </div>
-          <div class="row" style="margin-top:8px">
-            <button type="button" class="btn" data-action="watchlist-add-custom">Add to library</button>
-            <button type="button" class="btn secondary" data-action="watchlist-clear-custom">Clear</button>
-          </div>
-        </details>
-      </div>
-    </div>
     <div id="quick-switch-root" hidden>
       <div class="quick-switch-backdrop" data-action="quick-close"></div>
       <section class="quick-switch-panel" id="quick-switch-panel" role="dialog" aria-modal="true" aria-labelledby="quick-switch-title">

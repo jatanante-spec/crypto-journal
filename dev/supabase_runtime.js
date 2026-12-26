@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v9.2 · 25 Dec 2026';
+  window.CJ_VERSION = 'v9.3 · 26 Dec 2026';
 
   /* UNIFY-8 · sign-in + account badge follow the chosen look. The app stores
      the look device-locally and applies body[data-color-theme] on render, but

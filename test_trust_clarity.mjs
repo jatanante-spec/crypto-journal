@@ -13,8 +13,8 @@ const workflow = fs.readFileSync('.github/workflows/test.yml', 'utf8');
 
 /* ---- 1. one stale/sample banner, repeated hints trimmed ---- */
 check(/function staleBannerHtml\(\)/.test(app), 'single stale banner helper exists');
-check((app.match(/trustBannersHtml\(\) \+ render/g) || []).length === 3,
-  'banner rendered once on Sizer, Journal and Market');
+check((app.match(/trustBannersHtml\(\) \+ render/g) || []).length === 4,
+  'banner rendered once on Sizer, Journal, Market and Trend (v9.3)');
 check(!app.includes('Sample/stale prices — Fetch first'), 'ticket hint no longer repeats sample warning');
 check(!app.includes("'Cached · fetch first'") && !app.includes("'Cached · Fetch first'"),
   'cue values no longer repeat fetch-first');
@@ -22,7 +22,7 @@ check(/go: "NO-GO"/.test(app), 'NO-GO verdict itself kept');
 check(app.includes('Fetch before trusting Stop, Target or P/L'), 'banner carries the safety line');
 
 /* ---- 2. version marker + What's new, single source ---- */
-check((runtime.match(/window\.CJ_VERSION = 'v9.2 · 25 Dec 2026'/g) || []).length === 1,
+check((runtime.match(/window\.CJ_VERSION = 'v9.3 · 26 Dec 2026'/g) || []).length === 1,
   'version constant defined once in runtime');
 check(runtime.includes("window.CJ_VERSION + '</p>'"), 'version shown on sign-in card');
 check(app.includes('window.CJ_VERSION'), 'app reads the same version constant');
