@@ -557,13 +557,14 @@ async function fetchMarketFromCoinGeckoMarkets_(id, currency) {
   }
   return {
     price: Number(row.current_price),
-    high24h: Number(row.high_24h),
-    low24h: Number(row.low_24h),
-    change24h: n_(row.price_change_percentage_24h_in_currency || row.price_change_percentage_24h, 4),
+    high24h: Number(row.high_24h) > 0 ? Number(row.high_24h) : null,
+    low24h: Number(row.low_24h) > 0 ? Number(row.low_24h) : null,
+    change24h: n_(row.price_change_percentage_24h_in_currency, 4),
     change7d: n_(row.price_change_percentage_7d_in_currency, 4),
     change14d: n_(row.price_change_percentage_14d_in_currency, 4),
     change30d: n_(row.price_change_percentage_30d_in_currency, 4),
     source: "CoinGecko",
+    rangeBasis: "rolling24h",
   };
 }
 
@@ -583,13 +584,14 @@ async function fetchMarketFromCoinGeckoCoin_(id, currency) {
   }
   return {
     price: Number(price),
-    high24h: Number(high24h),
-    low24h: Number(low24h),
-    change24h: n_(md.price_change_percentage_24h || 0, 4),
-    change7d: n_(md.price_change_percentage_7d || 0, 4),
-    change14d: n_(md.price_change_percentage_14d || 0, 4),
-    change30d: n_(md.price_change_percentage_30d || 0, 4),
+    high24h: Number(high24h) > 0 ? Number(high24h) : null,
+    low24h: Number(low24h) > 0 ? Number(low24h) : null,
+    change24h: n_(md.price_change_percentage_24h_in_currency && md.price_change_percentage_24h_in_currency[currency], 4),
+    change7d: n_(md.price_change_percentage_7d_in_currency && md.price_change_percentage_7d_in_currency[currency], 4),
+    change14d: n_(md.price_change_percentage_14d_in_currency && md.price_change_percentage_14d_in_currency[currency], 4),
+    change30d: n_(md.price_change_percentage_30d_in_currency && md.price_change_percentage_30d_in_currency[currency], 4),
     source: "CoinGecko",
+    rangeBasis: "rolling24h",
   };
 }
 
@@ -609,27 +611,43 @@ async function fetchClosesFromCoinGecko_(id, currency) {
 }
 
 async function fetchMarketFromYahoo_(ticker, currency) {
-  const pack = await yahooChartPack_(ticker, currency, "1d", "3mo");
+  /* MARKET-TRUE-1: same rolling definition as CoinGecko. Hourly bars over
+     1mo: price = latest close, 24h high/low = max/min of hourly highs/lows
+     in the last 24h, changes vs the close 24h/7d/14d/30d earlier. Missing
+     reference bar = null (unavailable), never 0 or a shorter window. */
+  const pack = await yahooChartPack_(ticker, currency, "1h", "1mo");
   const chart = pack.chart;
-  const closes = yahooClosesFromChart_(chart);
-  if (closes.length < 2) {
-    throw new Error("Yahoo returned too few closes for " + ticker + "-" + String(currency).toUpperCase() + ".");
+  const raw = chart.indicators && chart.indicators.quote && chart.indicators.quote[0];
+  const rows = [];
+  const n = (chart.timestamp || []).length;
+  for (let i = 0; i < n; i++) {
+    const ts = Number(chart.timestamp[i]) * 1000;
+    const c = raw && raw.close ? Number(raw.close[i]) : NaN;
+    const h = raw && raw.high ? Number(raw.high[i]) : NaN;
+    const l = raw && raw.low ? Number(raw.low[i]) : NaN;
+    if (ts > 0 && c > 0) rows.push({ ts: ts, c: c, h: h > 0 ? h : c, l: l > 0 ? l : c });
   }
-  const last = closes[closes.length - 1];
-  const prev = closes[closes.length - 2] || last;
-  const meta = chart.meta || {};
-  const high = meta.regularMarketDayHigh != null ? meta.regularMarketDayHigh : last;
-  const low = meta.regularMarketDayLow != null ? meta.regularMarketDayLow : last;
+  if (rows.length < 25) throw new Error("Yahoo returned too few hourly bars for " + ticker + ".");
+  const last = rows[rows.length - 1];
+  const day = rows.filter(function (r) { return r.ts > last.ts - 86400000 && r.ts <= last.ts; });
+  if (day.length < 20) throw new Error("Yahoo hourly 24h window incomplete for " + ticker + ".");
+  const refAt = function (msAgo) {
+    const target = last.ts - msAgo;
+    let best = null;
+    for (const r of rows) if (Math.abs(r.ts - target) <= 5400000 && (!best || Math.abs(r.ts - target) < Math.abs(best.ts - target))) best = r;
+    return best ? best.c : null;
+  };
   const src = pack.viaUsd ? "Yahoo · USD→GBP" : "Yahoo";
   return {
-    price: Number(meta.regularMarketPrice != null ? meta.regularMarketPrice : last),
-    high24h: Number(high),
-    low24h: Number(low),
-    change24h: n_(pctChange_(last, prev), 4),
-    change7d: n_(pctChange_(last, closes[closes.length - 8] || closes[0]), 4),
-    change14d: n_(pctChange_(last, closes[closes.length - 15] || closes[0]), 4),
-    change30d: n_(pctChange_(last, closes[closes.length - 31] || closes[0]), 4),
+    price: last.c,
+    high24h: Math.max.apply(null, day.map(function (r) { return r.h; })),
+    low24h: Math.min.apply(null, day.map(function (r) { return r.l; })),
+    change24h: n_(pctChange_(last.c, refAt(86400000)), 4),
+    change7d: n_(pctChange_(last.c, refAt(7 * 86400000)), 4),
+    change14d: n_(pctChange_(last.c, refAt(14 * 86400000)), 4),
+    change30d: n_(pctChange_(last.c, refAt(30 * 86400000)), 4),
     source: src,
+    rangeBasis: "rolling24h",
   };
 }
 
@@ -802,12 +820,13 @@ async function fetchJson_(url) {
   }
 }
 function n_(value, digits) {
+  if (value == null || value === "" || !isFinite(Number(value))) return null;
   const factor = Math.pow(10, digits == null ? 4 : digits);
   return Math.round(Number(value) * factor) / factor;
 }
 
 function pctChange_(now, then) {
-  if (!then) return 0;
+  if (!(Number(now) > 0) || !(Number(then) > 0)) return null;
   return ((Number(now) - Number(then)) / Number(then)) * 100;
 }
 
@@ -968,14 +987,16 @@ function cpOkxPositioning_(ticker) {
       .filter(function (r) { return isFinite(r[0]) && r[1] > 0; }).sort(function (a, b) { return a[0] - b[0]; });
     let oiUsd = null, oiChg24 = null;
     if (oi.length) {
-      const lastOi = oi[oi.length - 1], dayAgo = oi.filter(function (r) { return r[0] === lastOi[0] - 86400000; })[0];
+      const lastOi = oi[oi.length - 1];
+      const dayAgo = oi.filter(function (r) { return Math.abs(r[0] - (lastOi[0] - 86400000)) <= 5400000; })
+        .sort(function (a, b) { return Math.abs(a[0] - (lastOi[0] - 86400000)) - Math.abs(b[0] - (lastOi[0] - 86400000)); })[0];
       oiUsd = lastOi[1];
       if (dayAgo) oiChg24 = (lastOi[1] / dayAgo[1] - 1) * 100;
     }
     const interval = (Number(fr.nextFundingTime) - Number(fr.fundingTime)) / 3600000;
     return { funding: funding, fundingAvg: hist.length ? hist.reduce(function (a, b) { return a + b; }, 0) / hist.length : null,
       fundingN: hist.length, intervalH: interval > 0 && interval <= 24 ? interval : 8, oiUsd: oiUsd, oiChg24: oiChg24,
-      at: new Date(Number(fr.ts) || Date.now()).toISOString(), source: "OKX " + inst };
+      at: new Date(Number(fr.ts) || Date.now()).toISOString(), source: "OKX " + inst, oiScope: "all " + ticker + " contracts (OKX Rubik), not only " + inst };
   });
 }
 /** Small summary for the climate readings; arrays stay on the server. Never rejects. */
@@ -1076,12 +1097,12 @@ async function batchQuotesV1(coins, vs) {
     quotes.push({
       id: c.id, ticker: c.ticker,
       price: Number(row.current_price),
-      high24h: Number(row.high_24h), low24h: Number(row.low_24h),
-      change24h: n_(row.price_change_percentage_24h_in_currency || row.price_change_percentage_24h, 4),
+      high24h: Number(row.high_24h) > 0 ? Number(row.high_24h) : null, low24h: Number(row.low_24h) > 0 ? Number(row.low_24h) : null,
+      change24h: n_(row.price_change_percentage_24h_in_currency, 4),
       change7d: n_(row.price_change_percentage_7d_in_currency, 4),
       change14d: n_(row.price_change_percentage_14d_in_currency, 4),
       change30d: n_(row.price_change_percentage_30d_in_currency, 4),
-      source: "CoinGecko batch",
+      source: "CoinGecko batch", rangeBasis: "rolling24h",
     });
   });
   return { version: 1, quotes: quotes, missing: missing, at: new Date().toISOString() };

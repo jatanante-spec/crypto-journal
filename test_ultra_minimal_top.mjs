@@ -1,4 +1,4 @@
-/* v9.11 ultra-minimal top. John: squeeze top only, coin rows stay. */
+/* v10 ultra-minimal top. John: squeeze top only, coin rows stay. */
 import fs from 'node:fs';
 let pass=0,fail=0;const check=(c,m)=>{(c?pass++:fail++);console.log((c?'PASS ':'FAIL ')+m);};
 const app=fs.readFileSync('apps-script/JavaScript.html','utf8');
@@ -21,5 +21,5 @@ check(layer.includes('.budget-bar')&&layer.includes('font-size:11px'),'micro mon
 check(layer.includes('.cmd-btn{min-height:34px'),'tabs squeezed');
 check(!/su-toggle|su-badges|triage-unified-row|scout-unified-minimal/.test(layer),'coin rows untouched by squeeze layer');
 check(app.includes('Ultra-minimal top (v9.11)'),'Updates entry');
-check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"),'version v9.11');
+check(runtime.includes("window.CJ_VERSION = 'v10 · 26 Dec 2026'"),'version v10');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

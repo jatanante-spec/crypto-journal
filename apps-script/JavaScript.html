@@ -982,7 +982,7 @@
         loc: tape.locLabel || "—",
         locOk: locOk,
         price: Number(book.market.price) || 0,
-        chg: Number(book.market.change24h) || 0,
+        chg: book.market.change24h == null || !isFinite(Number(book.market.change24h)) ? null : Number(book.market.change24h),
         fetchedAt: book.market.lastFetchedAt || null,
         live: !!book.market.lastFetchedAt,
         source: book.market.source || "",
@@ -2176,13 +2176,18 @@
      ceiling as well as its value, and the two must not drift apart. */
   var COMPOSITE_W = { trend: 0.45, momentum: 0.25, vol: 0.3 };
   function computeMarket(m) {
-    var dailyRangePct = m.low24h === 0 ? 0 : ((m.high24h - m.low24h) / m.low24h) * 100;
-    var trendScore = clamp(50 + m.change30d * 1.2 + m.change7d * 2, 0, 100);
-    var momentumScore = clamp(50 + m.change24h * 3, 0, 100);
-    var volFitScore = clamp(100 - Math.abs(dailyRangePct - 5) * 12, 0, 100);
-    var composite = Math.round(COMPOSITE_W.trend * trendScore + COMPOSITE_W.momentum * momentumScore + COMPOSITE_W.vol * volFitScore);
-    var verdict = composite >= 70 ? "FAVOURABLE" : composite >= 45 ? "MIXED" : "UNFAVOURABLE";
-    var rangeVsStop = m.stopDistancePct === 0 ? null : dailyRangePct / m.stopDistancePct;
+    /* MARKET-TRUE-1: missing change = unavailable, never 0%. The composite
+       is a heuristic context score only; it no longer drives tape action. */
+    var fin = function (v) { return v != null && v !== "" && isFinite(Number(v)) ? Number(v) : null; };
+    var c24 = fin(m.change24h), c7 = fin(m.change7d), c30 = fin(m.change30d);
+    var dailyRangePct = !(Number(m.low24h) > 0) || !(Number(m.high24h) > 0) ? null : ((m.high24h - m.low24h) / m.low24h) * 100;
+    var trendScore = c30 == null || c7 == null ? null : clamp(50 + c30 * 1.2 + c7 * 2, 0, 100);
+    var momentumScore = c24 == null ? null : clamp(50 + c24 * 3, 0, 100);
+    var volFitScore = dailyRangePct == null ? null : clamp(100 - Math.abs(dailyRangePct - 5) * 12, 0, 100);
+    var composite = trendScore == null || momentumScore == null || volFitScore == null ? null
+      : Math.round(COMPOSITE_W.trend * trendScore + COMPOSITE_W.momentum * momentumScore + COMPOSITE_W.vol * volFitScore);
+    var verdict = composite == null ? "UNAVAILABLE" : composite >= 70 ? "FAVOURABLE" : composite >= 45 ? "MIXED" : "UNFAVOURABLE";
+    var rangeVsStop = dailyRangePct == null || !(Number(m.stopDistancePct) > 0) ? null : dailyRangePct / m.stopDistancePct;
     var stopCheck = "Enter a stop distance %.";
     if (rangeVsStop != null) {
       if (rangeVsStop > 3) stopCheck = "Daily range far exceeds your stop — expect frequent stop-outs. Widen the stop or size smaller.";
@@ -2749,7 +2754,7 @@
       };
     }
 
-    // Prefer swing-low zone when Fetch has ~7d hourly pivots.
+    // Prefer swing-low zone when Fetch has ~9d hourly pivots.
     if (tape.swingReady && tape.swingLow != null && tape.swings) {
       var zoneHi = tape.swings.lowZoneHi != null ? roundPrice(tape.swings.lowZoneHi, 3) : roundPrice(tape.swingLow * 1.004, 3);
       var zoneEntry = roundPrice(Math.min(live, mid, zoneHi), 3);
@@ -3640,6 +3645,7 @@
   }
 
   function scoreCaption(composite, overbought, nearHigh) {
+    if (composite == null || !isFinite(Number(composite))) return "UNAVAILABLE";
     if (overbought) return "EXTENDED";
     if (nearHigh && composite >= 70) return "NEAR HIGH";
     if (composite >= 70) return "BACKDROP OK";
@@ -3652,10 +3658,13 @@
    * Same idea as zooming CoinGecko: clocks can disagree. Never unlocks Log.
    */
   function computeHorizons(tape, market) {
-    var ch7 = Number(market && market.change7d) || 0;
-    var ch14 = Number(market && market.change14d) || 0;
-    var ch30 = Number(market && market.change30d) || 0;
-    var ch24 = Number(market && market.change24h) || 0;
+    var finH = function (v) { return v != null && v !== "" && isFinite(Number(v)) ? Number(v) : null; };
+    var ch7 = finH(market && market.change7d), ch14 = finH(market && market.change14d);
+    var ch30 = finH(market && market.change30d), ch24 = finH(market && market.change24h);
+    if (ch7 == null || ch14 == null || ch30 == null || ch24 == null) {
+      var unk = function (key) { return { key: key, tone: "mid", label: "Unavailable", say: "Change data missing — not treated as 0%. Fetch for real readings." }; };
+      return { months: unk("months"), weeks: unk("weeks"), days: unk("days"), coachTag: "Unavailable", coachLine: "Change data missing — not 0%.", coachSub: "Fetch for real readings." };
+    }
 
     var months = {
       key: "months", tone: "mid", label: "Range",
@@ -3828,36 +3837,36 @@
     var action = "WAIT";
     var actionClass = "MIXED";
     var reason = "Signals do not line up yet. Flat is a valid trade.";
-    var sellHint = "Stay flat until location and score agree.";
+    var sellHint = "Stay flat until location and trend agree.";
     if (overbought && nearHigh) {
       action = "DON'T BUY";
       actionClass = "UNFAVOURABLE";
       reason = "Stretched into the day's highs with hot RSI. Wait for a pullback.";
       sellHint = "If already long, bank into strength. Do not fade the high as a fresh short.";
-    } else if (m.composite < 45 && (trendDown || market.change24h < 0)) {
+    } else if (trendDown && market.change24h != null && market.change24h < 0) {
       action = "STAND ASIDE";
       actionClass = "UNFAVOURABLE";
-      reason = "Weak conditions and the tape is down. No entry from here.";
+      reason = "Daily trend down and 24h change negative. No entry from here.";
       sellHint = "Do not revenge-sell the dump. Re-enter only on a fresh setup.";
-    } else if (oversold && nearLow && m.composite >= 45) {
+    } else if (oversold && nearLow) {
       action = "WATCH LONG";
       actionClass = "MIXED";
       reason = "Oversold near the day's low — bounce scalp only, not a chase.";
       sellHint = "Avoid selling the flush. Wait for the reclaim if you want a long.";
-    } else if (m.composite >= 70 && !overbought && !nearHigh && (trendUp || oversold)) {
+    } else if (!overbought && !nearHigh && (trendUp || oversold)) {
       action = "LONG BIAS";
       actionClass = "FAVOURABLE";
-      reason = "Score, trend, and RSI agree. Prefer a dip toward mid, not a breakout chase.";
+      reason = "Trend and RSI agree. Prefer a dip toward mid, not a breakout chase.";
       sellHint = "Do not fade this. Sell only to take profit on an open long.";
     } else if (overbought) {
       action = "WAIT";
       actionClass = "MIXED";
       reason = "RSI is hot. The run is late. Let it cool before you buy.";
       sellHint = "If already long, trail or bank. Do not add.";
-    } else if (m.composite >= 70 && nearHigh) {
+    } else if (trendUp && nearHigh) {
       action = "WAIT PULLBACK";
       actionClass = "MIXED";
-      reason = "Backdrop is strong, but price is hugging the 24h high.";
+      reason = "Trend is up, but price is hugging the rolling 24h high.";
       sellHint = "Hold existing longs. Do not add up here.";
     }
     var stopPct = Number(market.stopDistancePct) || 1;
@@ -4638,7 +4647,7 @@
     if(c.low)level(c.low.px,'Confirmed swing low','#80b7ec');if(c.high)level(c.high.px,'Confirmed swing high','#80b7ec');
     var atr=currentAtrHourly(),enabled=atr>0;
     var controls='<div class="cone-tools" role="group" aria-label="Illustrative grey cone horizon"><span>Grey cone</span>'+[0,24,72,120].map(function(h){return '<button type="button" data-action="swing-cone" data-hours="'+h+'" class="board-mark '+(swingConeHours===h?'on':'')+'" aria-pressed="'+(swingConeHours===h)+'"'+(!enabled&&h?' disabled':'')+'>'+(h===0?'Off':h===120?'5d':h+'h')+'</button>';}).join('')+'<button type="button" class="cone-what" data-action="swing-cone-tip">What is this?</button></div>';
-    var chart=swingSparkSvg(c.prices,c.low?c.low.i:null,c.high?c.high.i:null,640,220,'~7d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
+    var chart=swingSparkSvg(c.prices,c.low?c.low.i:null,c.high?c.high.i:null,640,220,'~9d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
     var note=enabled?(swingConeHours?'Grey cone: '+(swingConeHours===120?'5d':swingConeHours+'h')+' illustrative range, not a forecast or confidence interval.':'Cone hidden. Price, EMA and swing markers remain visible.'):'Cone unavailable: real hourly OHLC ATR is missing. No proxy is substituted.';
     return '<div class="context-chart restored-swing">'+controls+chart+'<div class="context-legend"><span>Mint · hourly price</span><span>Gold · hourly EMA20</span><span>Red / green dots · latest confirmed high / low · tap for dates</span>'+levels.map(function(l){return '<span style="color:'+l.col+'">'+esc(l.label)+' '+esc(priceGbp(l.v,3))+'</span>';}).join('')+'</div><p class="cone-disclaimer">'+esc(note)+'</p><details class="context-chart-detail"><summary>Chart evidence</summary><p>'+esc(c.details)+'</p><p>Confirmed pivots use two completed bars on each side. Dots mark where they occurred; their flyouts show the later confirmation time. Current reference lines are not a historical backtest. Live quote can differ from the last plotted hourly observation.</p></details></div>';
   }
@@ -5106,7 +5115,7 @@
     entry: {
       title: "Entry",
       what: "The buy limit price you intend on Revolut — a planned dip, not ‘whatever the app last fetched’.",
-      how: "Use Dip plan under the boxes: prefer confirmed swing-low zone when Fetch has ~7d hourly; else live only in the cheaper half / near day low; otherwise park at day Mid. Then Bid that price on Revolut.",
+      how: "Use Dip plan under the boxes: prefer confirmed swing-low zone when Fetch has ~9d hourly; else live only in the cheaper half / near day low; otherwise park at day Mid. Then Bid that price on Revolut.",
       decide: "For a long: Stop below Entry, Target above Entry. Never plan Entry above day Mid in this journal. Skip on failed bounce.",
       doThis: "In Dip plan: Set / Park Entry, or Apply all. Confirm Bid on Revolut, then Log only if gates allow.",
       words: [
@@ -5386,7 +5395,7 @@
       ]
     },
     swings: {
-      title: "Swing map (7d hourly)",
+      title: "Swing map (~9d hourly)",
       what: "Confirmed multi-day swing low / high from hourly Fetch — zones, not exact ticks. Backdrop only.",
       how: "A pivot needs ~3 hours each side before it counts. Map Low/High are the most prominent pivots on ~7d (not the last micro wiggle). Grey dots = noise. Green/red = majors. Failed bounce uses major high → lower bounce → break. Tap majors to show/hide £.",
       decide: "Map is Job 1 structure. Job 2 (Gates · Cheaper half · Hour cool) still decides whether a NEW Bid is allowed. Holding overnight is a short swing — not classic scalping.",
@@ -5810,7 +5819,7 @@
   }
   function p1FeedHtml(tape){
     var m=state.market||{},s=String(m.source||''),provider=/coingecko/i.test(s)?'CoinGecko':/yahoo/i.test(s)?('Yahoo Finance'+(/USD/.test(s)?' · USD→GBP conversion':'')):'Not identified in cached metadata',f=marketFreshness(),known=f.kind!=='sample'&&!f.stale,valid=known&&tape.high>tape.low&&tape.low>0&&tape.price>0;
-    var rangeWindow=/coingecko/i.test(s)?'CoinGecko-reported 24h; exact rolling endpoints not retained.':/yahoo/i.test(s)?'Yahoo regular-market day high/low, stored in the existing app 24h fields. Not guaranteed to be a rolling 24h window. Any FX conversion time is not stored.':'Exact range window unavailable in cached source metadata.';
+    var rangeWindow='Rolling 24h high/low and rolling changes (same definition for CoinGecko and Yahoo since v10). Older cached values may predate this.';
     var at=Date.parse(m.lastFetchedAt),hour=state.hourlyAts&&state.hourlyAts.length?state.hourlyAts[state.hourlyAts.length-1]:null;
     return teach('p1feed','<details class="p1-feed" data-p1-detail="feed"><summary>Quote / 24h range · source and freshness</summary><p>'+esc('Quote/range provider: '+provider+' · client fetch time: '+(isFinite(at)?new Date(at).toISOString():'unavailable')+' · '+(known?'quote within freshness threshold':'sample / stale'))+'</p><p>'+esc(valid?'Quote '+priceGbp(tape.price,4)+' · low '+priceGbp(tape.low,4)+' · high '+priceGbp(tape.high,4)+' · midpoint '+priceGbp(tape.mid,4)+' · range position '+num((tape.price-tape.low)/(tape.high-tape.low)*100,1)+'%.':'Fresh valid quote/range unavailable; cached values are not current evidence.')+'</p><p>'+esc('Hourly series last timestamp: '+(hour||'unavailable')+'. BP1 Candle data separately reports hourly provider and last completed candle. Daily-close timestamps are not retained.')+'</p><p>Window: '+esc(rangeWindow)+' This is not a synchronised Revolut X quote. There is no live Revolut range comparison or feed switch in this release.</p>'+p1Training('feed-lesson','Two shops can have different price records','Two shops can sell the same thing at different prices. Their highest price today can differ too.','Range position = (quote − low) / (high − low). The app marks near high at 75% or above and requires below 50% for the cheaper-half gate. Aggregated quotes, venue prices, windows and fetch times may differ. A fresh quote alone does not certify all history components.','Compare provider, time and window before calling a mismatch a bug. Use Inspect / export for the active coin; this app does not invent missing timestamps or replace its feed with screenshot numbers.')+'</details>');
   }
@@ -6586,7 +6595,7 @@
       return 'Needs the quote below '+priceGbp(t.mid,4)+', the 24h midpoint \u2014 '+num(drop,1)+'% under the current price.';
     }
     function scoreNeed(){
-      if(!isFinite(t.composite))return '';
+      if(t.composite==null||!isFinite(t.composite))return '';
       var gap=GATE.score-t.composite;
       if(gap<=0)return '';
       if(ceilScore==null)return 'Needs '+num(gap,1)+' more.';
@@ -6594,7 +6603,7 @@
       return 'Needs '+num(gap,1)+' more; the ceiling today is '+num(ceilScore,1)+', so there is room.';
     }
     function scoreCap(){
-      if(ceilScore==null||!isFinite(t.composite)||ceilScore>GATE.score)return '';
+      if(ceilScore==null||t.composite==null||!isFinite(t.composite)||ceilScore>GATE.score)return '';
       var range=t.low>0?((t.high-t.low)/t.low*100):null;
       return 'Capped at '+num(ceilScore,1)+' against a gate of '+GATE.score+' today. Range fit is '+
         (range==null?'unavailable':num(volFitOf(range),0)+'/100 because the 24h range is '+num(range,1)+'%')+
@@ -6632,7 +6641,7 @@
     add('Tide','Tide filter',quoteKnown?(t.tide+' · '+tideSource):'Cached','Existing Tide-down filter waits. Daily direction is used when UP/DOWN; otherwise the existing hourly fallback is used.','The calculation is unchanged. Improving hourly structure does not override a DOWN Tide result.','A short recovery and a weak broader trend can coexist.',quoteKnown&&(t.trend==='UP'||t.trend==='DOWN'||c.ready),true,check('Tide')===false?tideNeed():'');
     add('Hour','Hourly RSI',quoteKnown&&c.ready&&t.hourRsi!=null?num(t.hourRsi,1)+' / below '+GATE.hourRsi:'Unknown / unverified','Below '+GATE.hourRsi+' when the hourly RSI input is available.','Missing hourly RSI is NON-BLOCKING in the existing engine. This tile can also be unknown when a cached RSI exists but hourly context validation fails. The actual engine result is not overridden by this display.','A missing reading is not a passed reading.',quoteKnown&&c.ready&&t.hourRsi!=null,true,hourIsWait?hourNeed():'','');
     add('Spot','Range position',quoteKnown&&t.high>t.low?num(t.locPct,1)+'% / below '+GATE.spot+'%':'Unknown / cached','Current quote must be below the provider day midpoint.','The gate evaluates the current quote, not the price of a cheaper proposed resting bid. Exactly '+GATE.spot+'% waits.','Where the price is now is different from where you hope to buy.',quoteKnown&&t.high>t.low&&t.low>0,true,spotIsWait?spotNeed():'','');
-    a.push(cdCue('Score','Composite score','context',quoteKnown&&isFinite(t.composite)?'context':'unknown',quoteKnown&&isFinite(t.composite)?num(t.composite,1)+' · context only':'Cached','No longer a buy gate (swing plan, Oct 2026). Shown for context.','The score mixes trend, momentum and range fit. In the 119-day study it did not separate good hours from bad ones, so it no longer blocks BUY.','Context, not a gate.'));
+    a.push(cdCue('Score','Composite score','context',quoteKnown&&t.composite!=null&&isFinite(t.composite)?'context':'unknown',quoteKnown&&t.composite!=null&&isFinite(t.composite)?num(t.composite,1)+' · heuristic, context only':'Unavailable','No longer a buy gate (swing plan, Oct 2026). Shown for context.','The score mixes trend, momentum and range fit. In the 119-day study it did not separate good hours from bad ones, so it no longer blocks BUY.','Context, not a gate.'));
     a.push(cdCue('In','Open-trade lock','entry',f.inWhy?'block':'pass',f.inWhy?'Open / waiting ticket':'No open ticket','No additional entry while a ticket blocks Log.',f.inWhy||'Journal is flat for the existing lock check. Exchange orders are not queried. Preview-as-flat never removes the real lock.','Do not start another ticket just because the market looks favourable.',f.inWhy?'Waiting for your open ticket to close.':''));
     var account=f.session.halt||f.session.haltProfit||!!f.room;
     a.push(cdCue('Day','Day / risk room','entry',account?'block':'pass',f.session.haltProfit?'BANK':account?'Account limit active':'Within available risk room','Session and available-risk limits still apply.',[f.session.halt||f.session.haltProfit?f.session.reason:'',f.room].filter(Boolean).join(' ')||'Day limits and room check allow this ticket; that alone is not GO.','Keep the risk within the account allowance.',account?([f.session.halt||f.session.haltProfit?f.session.reason:'',f.room].filter(Boolean).join(' ')||'Waiting for account limits to reset.'):''));
@@ -6752,7 +6761,7 @@
     var v = state && state.settings ? String(state.settings.climateLayout || "panel") : "panel";
     return CLIMATE_LAYOUTS[v] ? v : "panel";
   }
-  var CLIMATE_TONE_HEX = { good:"#3dcf8e", mid:"#e6c35c", neutral:"#80b7ec", bad:"#ff6b7a", unknown:"#93a0c0" };
+  var CLIMATE_TONE_HEX = { good:"#3dcf8e", mid:"#e6c35c", neutral:"#93a0c0", bad:"#ff6b7a", unknown:"#93a0c0" };
   var CLIMATE_PCT = { good:0.82, mid:0.5, neutral:0.5, bad:0.18, unknown:0 };
   function climateArc(r, w, h, rad, sw){
     var pct = CLIMATE_PCT[r.tone] || 0;
@@ -7199,7 +7208,7 @@
     var pci=pcInput(f.coin,{market:state.market},c);if(pcOverlay&&f.pc&&f.pc.ref&&['BREAK','HELD','INVALIDATED'].indexOf(f.pc.code)>=0)levels.push({v:f.pc.ref,label:'PC1 frozen reference (not a price forecast)',col:'#e9c26a'});
     var atr=currentAtrHourly(),enabled=atr>0,controls='<div class="cd-chart-tools"><button type="button" data-action="cd-fit" data-fit="0" aria-pressed="'+(!fit)+'">Fit market</button><button type="button" data-action="cd-fit" data-fit="1" aria-pressed="'+fit+'">Include '+(open?'position':'draft')+' levels</button><button type="button" data-action="cd-dots" aria-pressed="'+cdDots+'">High / low dots</button></div>';
     controls+='<div class="cd-chart-tools"><button type="button" data-action="pc-overlay" aria-pressed="'+pcOverlay+'">Pattern reference</button><button type="button" data-action="pc-candles" aria-pressed="'+(pcCandleView&&pci.ready)+'"'+(!pci.ready?' disabled':'')+'>Candle detail</button></div>';
-    var plot=swingSparkSvg(c.prices,cdDots&&c.low?c.low.i:null,cdDots&&c.high?c.high.i:null,640,220,'~7d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
+    var plot=swingSparkSvg(c.prices,cdDots&&c.low?c.low.i:null,cdDots&&c.high?c.high.i:null,640,220,'~9d hourly',[],c.ats,{hours:enabled?swingConeHours:0,atrAbs:atr,ema:c.ema,levels:levels,confirmedAt:{lo:c.low?c.ats[c.low.confirmed]:null,hi:c.high?c.ats[c.high.confirmed]:null}});
     return '<div class="cd-chart">'+controls+plot+(pcCandleView&&pci.ready?pcCandleSvg(pci,f.cr):'')+'<div class="cone-tools"><span>Grey cone</span>'+[0,24,72,120].map(function(h){return '<button type="button" data-action="swing-cone" data-hours="'+h+'" aria-pressed="'+(h===swingConeHours)+'"'+(!enabled&&h?' disabled':'')+'>'+(h===0?'Off':h===120?'5d':h+'h')+'</button>';}).join('')+'<button type="button" data-action="swing-cone-tip">What is this?</button></div><p class="cd-small">Mint: hourly prices · gold: hourly EMA20. '+(enabled?'Cone is illustrative, not a forecast or confidence interval.':'Cone unavailable: validated hourly ATR missing.')+'</p>'+(opt.excluded.length?'<p class="cd-warning foldp f1"class="foldp" tabindex="0" role="button" aria-expanded="false" title="Tap to read the rest">Not in this market-scale view: '+esc(opt.excluded.map(function(l){return (open?'Position ':'Draft ')+l.label+' '+priceGbp(l.v,5);}).join(' · '))+'. Include ticket levels to inspect them; no prices changed.</p>':'')+'<details class="cd-fold" data-cd-fold="chart-evidence"><summary>Chart evidence / reference prices</summary><div>'+levels.map(function(l){return '<p>'+esc(l.label+' '+priceGbp(l.v,5))+'</p>';}).join('')+'<p>'+esc(c.details)+'</p><p>Dots show confirmed pivots, with later confirmation times on inspection. The current quote may differ from the last completed hourly observation.</p></div></details></div>';
   }
   function cdVolumeBarsSvg(f) {
@@ -7252,7 +7261,7 @@
     '</section>';
   }
 
-  function cdTimeframes(f){var t=f.t;return '<div class="cd-timeframes"><div><small>Hourly · completed evidence</small><b>'+esc(f.c.ready?f.observation.trend+' · '+f.observation.watch:'Unknown · hourly evidence needed')+'</b></div><div><small>Daily / Tide</small><b>'+esc(f.fresh.kind==='sample'?'Unknown':f.fresh.stale?'Cached':'Tide '+t.tide+' · '+(!t.hasMa20?'SMA20 unavailable':t.aboveMa20?'above SMA20':'below / at SMA20'))+'</b></div></div>';}
+  function cdTimeframes(f){var t=f.t;var tideCls=t.tideUp?'mt-g':t.tideDown?'mt-r':'mt-a';return '<div class="cd-timeframes"><div><small>Hourly · completed evidence</small><b>'+esc(f.c.ready?f.observation.trend+' · '+f.observation.watch:'Unknown · hourly evidence needed')+'</b></div><div><small>Daily / Tide</small><b>'+esc(f.fresh.kind==='sample'?'Unknown':f.fresh.stale?'Cached':'Tide '+t.tide+' · '+(!t.hasMa20?'SMA20 unavailable':t.aboveMa20?'above SMA20':'below / at SMA20'))+'</b></div></div>';}
   function cdPlanHtml(f){var p=f.plan,specific='';if(!p.ok&&p.status==='NO_SETUP'&&p.candidates&&p.candidates.length){var hasRr=p.candidates.some(function(c){return c.reason==='Reward/risk below minimum';});var hasCap=p.candidates.some(function(c){return c.reason==='Above recent-reference cap';});if(hasRr&&hasCap)specific='Target R/R and cap blocked \u2014 no valid target';else if(hasRr)specific='Target R/R below minimum \u2014 structure is tight';else if(hasCap)specific='Target exceeds recent-high cap';else specific='No valid target from current structure';}var label=p.ok?'Proposal ready \u2014 review':p.status==='ENTRY_NEEDED'?'Enter your Bid first':p.status==='DATA_MISSING'?'Cannot calculate \u2014 data missing':specific||'No suitable setup around this entry';return '<section class="cd-card cd-plan" data-bp-plan><h3>Swing plan · 4-hour swings</h3><p class="'+(p.ok?'cd-pass':'cd-wait')+'"><b>'+esc(label)+'</b></p>'+(p.ok?p1PlanHtml(f.t):'<p class="cd-plan-reason">'+esc(p.reason)+'</p>'+pcRejected(p)+'<p class="cd-small">No new stop or target calculated. Your saved prices are unchanged.</p>'+p1PlanTraining())+bpFeedHtml()+'<p class="cd-small">Pattern context: '+esc(pcLabel(f.pc.code))+' · not entry approval.</p><button type="button" data-action="pc-open" data-ticker="'+esc(f.coin)+'">Inspect pattern context</button></section>';}
 
   function bpFeedHtml(){var f=state.market.hourlyFeed,sw=state.market.swing4h,swp=swingFeedProblem(sw,state.settings.coinId,state.settings.vsCurrency);return '<details class="cd-fold" data-cd-fold="candle-feed"><summary>Candle data · '+esc(f&&f.status==='READY'?f.source:'inspect availability')+'</summary><div>'+'<p>'+esc(swp?'4-hour swings: '+swp:'4-hour swings: '+sw.count+' bars (14 days) · last bar '+swingAt(sw.barAt)+' · '+sw.source)+'</p>'+(f?'<p>'+esc('Status: '+f.status+' · '+f.source+' · '+String(f.currency||'unknown').toUpperCase())+'</p><p>'+esc('Last completed candle: '+(f.barAt||'unavailable')+' · '+(f.count||0)+' hourly observations')+'</p><p>'+esc(f.note||'')+'</p>'+(Array.isArray(f.attempts)?f.attempts:[]).map(function(a){return '<p>'+esc(a.source+': '+a.status+(a.reason?' — '+a.reason:''))+'</p>';}).join(''):'<p>No BP1 candle report yet. Install the BP1 backend and Fetch. Older saved hourly ATR may still be present, but its separate provider metadata was not retained.</p>')+'<p class="cd-small">Quote/range and candle providers can differ. No Revolut order-book or fill data is available. A chart refresh is not proof that candle-based planning is ready.</p></div></details>';}
@@ -7330,7 +7339,8 @@
       "</details>", true);
   }
 
-  function cdMarketAdjust(tape){return         '<details class="sizer-vol"><summary>Adjust numbers</summary>' +
+  function cdMarketAdjust(tape){return         '<details class="sizer-vol"><summary>Adjust numbers \u00b7 manual override</summary>' +
+          '<p class="cd-warning">Manual override: edited values are yours, not fetched stats. Gates and Market read them until you Fetch again.</p><button type="button" class="btn secondary" data-action="fetch-market">Reset to fetched values (Fetch)</button>' +
           '<div class="cluster" style="margin-top:6px">' +
             '<div class="cluster-row cols-3">' +
               field("Now £", "market.price", state.market.price) +
@@ -7351,7 +7361,7 @@
           "</div>" +
           '<p class="muted market-adjust-note">' + esc(tape.stopCheck) +
             (tape.distSma7 == null ? "" : " Price is " + (tape.distSma7 >= 0 ? "+" : "") + num(tape.distSma7, 1) + "% from SMA7.") +
-            " 16d " + priceNum(tape.dLow, 2) + "–" + priceNum(tape.dHigh, 2) + "." +
+            " 16d close range " + priceNum(tape.dLow, 2) + "–" + priceNum(tape.dHigh, 2) + "." +
           "</p>" +
         "</details>";}
 
@@ -11921,46 +11931,41 @@
        after each render rebuilds the DOM. */
     marketHybridSyncAccordion();
   };
+
+  /* MARKET-TRUE-1 (v10): tappable stat cells, one colour rule.
+     Green good/bullish, red bad/bearish, amber wait, muted unknown.
+     Missing = Unavailable, never 0. Each cell: definition, source, age. */
+  function marketStatCellsHtml(f) {
+    var t = f.t || {}, m = state.market || {};
+    var fin = function (v) { return v != null && v !== "" && isFinite(Number(v)) ? Number(v) : null; };
+    var pct = function (v) { return v == null ? "Unavailable" : (v >= 0 ? "+" : "") + num(v, 2) + "%"; };
+    var tonePct = function (v) { return v == null ? "mt-m" : v > 0 ? "mt-g" : v < 0 ? "mt-r" : "mt-a"; };
+    var src = esc(m.source || "source not recorded") + " \u00b7 fetched " + esc(m.lastFetchedAt || "never");
+    var cell = function (label, value, tone, def, source) {
+      return '<details class="mt-cell"><summary><small>' + esc(label) + ' \u203a</small><b class="' + tone + '">' + esc(value) + '</b></summary><p>' + esc(def) + '<br>' + source + '</p></details>';
+    };
+    var pos = null;
+    try { pos = repairPositioning(triageBook(state.settings.coinTicker)); } catch (e) {}
+    var funding = pos && repairFinite(pos.funding) ? pos.funding : null;
+    var oi = pos && repairFinite(pos.oiUsd) ? pos.oiUsd : null;
+    var rsiTone = function (v) { return v == null ? "mt-m" : v <= 30 ? "mt-g" : v >= 70 ? "mt-r" : v < 50 ? "mt-pg" : "mt-pr"; };
+    return '<section class="mt-stats" aria-label="Market statistics">' +
+      cell("24h (rolling)", pct(fin(m.change24h)), tonePct(fin(m.change24h)), "Rolling 24h change, same definition CoinGecko and Yahoo. GBP.", src) +
+      cell("7d / 30d", pct(fin(m.change7d)) + " / " + pct(fin(m.change30d)), tonePct(fin(m.change7d)), "Rolling 7-day and 30-day change vs the close that long ago. GBP.", src) +
+      cell("Daily RSI14", t.rsi == null ? "Unavailable" : num(t.rsi, 1), rsiTone(t.rsi), "Wilder RSI(14) on completed daily closes. Green \u226430, red \u226570, soft tint by side of 50.", src) +
+      cell("Hourly RSI14", t.hourRsi == null ? "Unavailable" : num(t.hourRsi, 1), rsiTone(t.hourRsi), "Wilder RSI(14) on completed hourly closes.", src) +
+      cell("Range location", t.locPct == null || !(t.high > t.low) ? "Unavailable" : num(t.locPct, 1) + "% \u00b7 " + t.locLabel, t.locPct == null ? "mt-m" : t.locPct <= 25 ? "mt-g" : t.locPct >= 75 ? "mt-r" : "mt-a", "Price position inside the rolling 24h high\u2013low range.", src) +
+      cell("Funding", funding == null ? "Unavailable" : num(funding, 4) + "%", funding == null ? "mt-m" : funding > 0.03 ? "mt-a" : funding < 0 ? "mt-g" : "mt-a", "OKX perpetual funding rate. Positive = longs pay shorts (crowded long risk).", pos ? esc(pos.source) + " \u00b7 observed " + esc(pos.at) : "Positioning unavailable or stale") +
+      cell("Open interest", oi == null ? "Unavailable" : "$" + num(oi / 1e9, 3) + "B", "mt-m", "USD open interest, " + (pos && pos.oiScope ? pos.oiScope : "all contracts for the currency") + ". Activity, not direction.", pos ? esc(pos.source) + " \u00b7 observed " + esc(pos.at) : "Positioning unavailable or stale") +
+      cell("Heuristic score", t.composite == null ? "Unavailable" : num(t.composite, 0) + " \u00b7 context only", "mt-m", "Invented-weight composite. It did not separate good hours from bad in study, so it no longer blocks entries and is not a probability.", src) +
+      '</section>';
+  }
   function renderMarket(){
     var f=cdFrame(true),t=f.t,known=f.fresh.kind!=='sample'&&!f.fresh.stale,exit=exitClimate(t,openDirection(primaryOpenTrade()||{coin:state.settings.coinTicker}));
-    var weeklyTab=weeklyStructureHtml();
-    var derivTab=(function(){try{return derivativesPanelHtml();}catch(e){return '<p style="color:#8b949e;font-size:12px;">Panel unavailable</p>';}}());
-    var predictionTab=(function(){try{return marketPredictionDashboardHtml(f);}catch(e){return '';}}());
+    /* MARKET-TRUE-1 (v10): verdict + Climate first. Empty Weekly, Prediction
+       dashboard and duplicate Derivatives panels removed from the tab. */
     var climateTab=marketClimateHtml(f);
-    
-    // POLISH-1 · accordion sections (was tabs + horizontal swipe, all open).
-    // First section open by default; headers are native buttons with a
-    // summary value, so a collapsed section still tells you its headline.
-    var weeklySummary = 'Bias unavailable';   /* HONESTY-1: weekly levels are never fetched */
-    var derivSummary = /Positioning unavailable/.test(derivTab) ? 'Unavailable' : 'Funding · open interest';
-    var predSummary = /Fresh quote required/.test(predictionTab) ? 'Fresh quote needed' : 'Evidence first';
-    var climateSummary = f.fresh && f.fresh.kind === 'sample' ? 'Sample data' : (f.fresh && f.fresh.stale ? 'Stale data' : 'Hourly structure');
-    var accSections = [
-      { tab: 'Weekly', title: '\u{1F4CA} Weekly Structure', summary: weeklySummary, body: weeklyTab },
-      { tab: 'Derivatives', title: '\u{1F4CA} Derivatives & Sentiment', summary: derivSummary, body: derivTab },
-      { tab: 'Prediction', title: '\u{1F52E} Prediction Dashboard', summary: predSummary, body: predictionTab },
-      { tab: 'Climate', title: '\u{1F324}\uFE0F Coin Climate', summary: climateSummary, body: climateTab }
-    ];
-    var hybridHtml = '<div class="market-hybrid-layout market-accordion">';
-    hybridHtml += '<div class="market-hybrid-tabs">';
-    accSections.forEach(function(sec, i) {
-      hybridHtml += '<button type="button" class="market-hybrid-tab' + (i === marketHybridActiveIndex ? ' active' : '') + '" onclick="marketHybridScrollTo(' + i + ')">' + esc(sec.tab) + '</button>';
-    });
-    hybridHtml += '</div><div class="market-hybrid-swipe">';
-    accSections.forEach(function(sec, i) {
-      var open = !!marketAccOpen[i];
-      hybridHtml += '<div class="market-hybrid-card" data-index="' + i + '">';
-      hybridHtml += '<button type="button" class="market-hybrid-header" aria-expanded="' + (open ? 'true' : 'false') + '" aria-controls="market-body-' + i + '" onclick="marketHybridToggle(' + i + ')">';
-      hybridHtml += '<span class="market-hybrid-title">' + sec.title + '</span>';
-      hybridHtml += '<span class="market-hybrid-summary">' + esc(sec.summary) + '</span>';
-      hybridHtml += '<span class="market-hybrid-fold' + (open ? ' open' : '') + '" id="market-fold-' + i + '" aria-hidden="true">\u25BC</span>';
-      hybridHtml += '</button>';
-      hybridHtml += '<div class="market-hybrid-body' + (open ? ' open' : '') + '" id="market-body-' + i + '"' + (open ? '' : ' hidden') + '>' + sec.body + '</div>';
-      hybridHtml += '</div>';
-    });
-    hybridHtml += '</div></div>';
-
-    return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+hybridHtml+cdDecision(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · composite '+num(t.composite,1))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
+    return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+cdDecision(f)+climateTab+marketStatCellsHtml(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · heuristic score '+(t.composite==null?'unavailable':num(t.composite,1)+' (context only, not a gate)'))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
   }
   
   function renderTrend() {
@@ -12824,8 +12829,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Market true stats + colours (v10)",
+          "<p class=\"update-when\">Latest. Market tab rebuilt: verdict and Climate first, empty Weekly / Prediction / duplicate Derivatives panels removed. Rolling 24h means the same for CoinGecko and Yahoo, missing changes show Unavailable (never 0%), GBP changes only, every stat coloured and tappable with definition, source and age, open interest labelled all-contracts, and the heuristic score no longer blocks entries. Adjust numbers is labelled manual override with Fetch to reset.</p>", true) +
         manualSec("26 Dec 2026 — Ultra-minimal top (v9.11)",
-          "<p class=\"update-when\">Latest. Layout only — coin rows unchanged, no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Layout only — coin rows unchanged, no gate, sizing or journal rule changed.</p>" +
           "<p>The top is squeezed to <b>three slim lines</b>: the money / ticket / Train line is now a tiny muted line at the <b>very top</b>, then the tabs, then one Scout status line with search, refresh and menu icons. The Scout title, background wording, alert count and settings line moved <b>behind the ⋯ menu</b> — nothing was removed. Gaps in the header are squeezed; <b>coin rows keep their exact spacing and text</b>.</p>", true) +
         manualSec("26 Dec 2026 — Real MACD hours (v9.10)",
           "<p class=\"update-when\">Previous pass. Indicator data — no gate, sizing or journal rule changed.</p>" +
@@ -13267,7 +13274,7 @@
           "<p>A 2-day winner (buy near a swing low, sell near a swing high) is a <b>short swing</b>, not classic scalping (minutes–hours).</p>" +
           "<ul>" +
             "<li><b>Horizons</b> — Months / Weeks / Days clocks (can disagree, like zooming CoinGecko). Backdrop only.</li>" +
-            "<li><b>Backdrop · swing</b> — ~7d hourly Low/High / zones + grey ATR cone (24h / 72h / 5d). Tap majors for £ · date. Structure only.</li>" +
+            "<li><b>Backdrop · swing</b> — ~9d hourly Low/High / zones + grey ATR cone (24h / 72h / 5d). Tap majors for £ · date. Structure only.</li>" +
             "<li><b>Bid · scalp gates</b> — when a NEW Revolut Bid is allowed today.</li>" +
             "<li>Soft hold / Held long nudges when a ticket outlives a typical scalp — still your exit call.</li>" +
             "<li>Day stop blocks new buys; it does not auto-close an open hold.</li>" +
@@ -16342,7 +16349,14 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         state.sizer[sizerKey] = sizerNum;
       }
     } else if (bind.indexOf("market.") === 0) {
-      state.market[bind.slice(7)] = Number(value) || 0;
+      var mk = bind.slice(7), mv = Number(value);
+      if (value === "" || !isFinite(mv) || ((mk === "price" || mk === "high24h" || mk === "low24h") && mv <= 0)) {
+        errorMsg = "Market value must be a real number — previous value kept.";
+      } else {
+        errorMsg = "";
+        state.market[mk] = mv;
+        if (mk !== "stopDistancePct") { state.market.manualAt = new Date().toISOString(); state.market.source = "Manual override"; }
+      }
     }
     save();
   }

@@ -12666,4 +12666,27 @@ body.command-strip-mode #main .triage-compact-page #scout-refresh-progress-host 
 body.command-strip-mode #main .triage-compact-page .srp-chevron-btn{min-height:32px!important;padding:2px 4px!important}
 body.command-strip-mode #main .triage-compact-page .scout-watch{margin:0!important;gap:2px!important}
 body.command-strip-mode #main .triage-compact-page .triage-layout{margin-top:2px!important}
+/* MARKET-TRUE-1 (v10): one colour rule on Market. Green good, red bad,
+   amber wait, muted neutral/unknown. No blue neutral, no purple panels. */
+.mt-stats{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:8px 0}
+.mt-cell{border:1px solid var(--line);border-radius:10px;padding:7px 9px;background:var(--panel)}
+.mt-cell summary{cursor:pointer;list-style:none}
+.mt-cell small{display:block;color:var(--muted);font-size:10px}
+.mt-cell b{font-size:14px}
+.mt-cell p{color:var(--muted);font-size:11px;line-height:1.45;margin:6px 0 0}
+.mt-g{color:var(--green)!important}.mt-r{color:var(--red)!important}.mt-a{color:var(--yellow)!important}.mt-m{color:var(--muted)!important}
+.mt-pg{color:color-mix(in srgb,var(--green),white 35%)!important}.mt-pr{color:color-mix(in srgb,var(--red),white 35%)!important}
+.climate-tone-neutral{--climate-neutral:var(--muted)}
+.climate-bar-neutral i{background:var(--muted)}
+.climate-pn{--pn-neutral:var(--muted)}
+.cd-volume-evidence{border-color:var(--line);border-left-color:var(--muted);background:var(--panel)}
+.cd-volume-head b,.cd-volume-ratio strong{color:var(--muted)}
+.cd-volume-active .cd-volume-head b,.cd-volume-active .cd-volume-ratio strong{color:var(--green)}
+.cd-volume-extreme .cd-volume-head b,.cd-volume-extreme .cd-volume-ratio strong{color:var(--yellow)}
+.cd-volume-thin .cd-volume-head b,.cd-volume-thin .cd-volume-ratio strong{color:var(--red)}
+.cd-volume-normal .cd-volume-head b,.cd-volume-normal .cd-volume-ratio strong{color:var(--text)}
+.repair-panel{color:var(--text)}.repair-panel p,.repair-cell small,.repair-line span,.repair-source{color:var(--muted)}
+.repair-panel .repair-note{border-left-color:var(--yellow);background:var(--yellow-bg)}
+.repair-cell{background:var(--panel);border-color:var(--line)}
+.repair-cell input{accent-color:var(--yellow)}
 </style>
