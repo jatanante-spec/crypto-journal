@@ -12824,8 +12824,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Ultra-minimal top (v9.11)",
+          "<p class=\"update-when\">Latest. Layout only — coin rows unchanged, no gate, sizing or journal rule changed.</p>" +
+          "<p>The top is squeezed to <b>three slim lines</b>: the money / ticket / Train line is now a tiny muted line at the <b>very top</b>, then the tabs, then one Scout status line with search, refresh and menu icons. The Scout title, background wording, alert count and settings line moved <b>behind the ⋯ menu</b> — nothing was removed. Gaps in the header are squeezed; <b>coin rows keep their exact spacing and text</b>.</p>", true) +
         manualSec("26 Dec 2026 — Real MACD hours (v9.10)",
-          "<p class=\"update-when\">Latest. Indicator data — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Indicator data — no gate, sizing or journal rule changed.</p>" +
           "<p>MA/MACD could never finish warming up: it needs <b>50 completed 4h bars</b> but the app only kept 168 hours (41 bars max). It now keeps <b>9 days of hourly closes</b> so the real reading appears after a refresh, and <b>warming is amber</b> (wait) with an honest count of bars still needed.</p>", true) +
         manualSec("26 Dec 2026 — Colour every part (v9.9)",
           "<p class=\"update-when\">Previous pass. Scout readability — no gate, sizing or journal rule changed.</p>" +
@@ -13718,6 +13721,9 @@
     /* SCOUT-ALERTBOX-1 · every BUY alert sits together in one box */
     /* ALERT-LINE-1 · the box folds into the status line ("● SAND +3 ▾ · Auto 15m · …"); tap the coins to unfold it */
     var alIt=alItems();alSeed(alIt);if(!alIt.length)alOpen.scout=false;else setTimeout(alFit,0);
+    /* ULTRA-TOP-1: settings line + alert count live behind the ⋯ menu;
+       this bar only appears when opened from there. Nothing removed. */
+    if(!scoutWatchOpen&&!alOpen.scout)return '<div class="scout-watch" id="scout-watch" hidden></div>';
     var row=alIt.length?'<div class="al-row al-row-scout">'+alPartHtml(alIt,'scout')+'<span class="al-sep">·</span>'+summary+'</div>':summary;
     var box=list&&(alOpen.scout||!alIt.length)?'<div class="scout-alert-box">'+list+'</div>':'';
     return '<div class="scout-watch" id="scout-watch">'+row+box+panel+'</div>';
@@ -13788,7 +13794,7 @@
   }
   function alBnHide(){var el=document.getElementById('al-banner');if(el)el.classList.remove('on');}
   document.addEventListener('click',function(e){var b=e.target&&e.target.closest?e.target.closest('[data-action]'):null;if(!b)return;var a=b.getAttribute('data-action')||'';if(a.indexOf('al-')!==0)return;e.preventDefault();e.stopImmediatePropagation();
-    if(a==='al-toggle'){var w=b.getAttribute('data-where')==='strip'?'strip':'scout';alOpen[w]=!alOpen[w];if(w==='scout')scoutAlertPaint();else alPaintOutside();}
+    if(a==='al-toggle'){var w=b.getAttribute('data-where')==='strip'?'strip':'scout';alOpen[w]=!alOpen[w];if(w==='scout'){try{triagePagePopClose();}catch(e){} scoutAlertPaint();}else alPaintOutside();}
     else if(a==='al-bn-x')alBnHide();
     else if(a==='al-bn-open'){alBnHide();var t=b.getAttribute('data-ticker');if(t){if(scoutLockFor(t))applyPair(t);else scoutOpenInSizer(t);alOpen.strip=false;page='sizer';render();}}
   },true);
@@ -14680,6 +14686,9 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       out+='<div class="triage-focus-popgroup"><span>Row density</span><button type="button" role="menuitem" class="triage-focus-popitem" data-action="triage-row-density"><span>'+(state.settings.scoutRowDensity==='ultra'?'Use Compact · show indicators':'Use Ultra compact · expand for indicators')+'</span></button></div>';
       out+=group('Sort',[['priority','Review priority'],['green','Closest to green'],['az','Symbol A–Z'],['change','24h change']].map(function(o){
         return item('triage-focus-sort','data-sort',o[0],o[1],null,triageSort===o[0]);}));
+      out+='<div class="triage-focus-popgroup"><span>Alerts & settings</span>'+
+        '<button type="button" role="menuitem" class="triage-focus-popitem" data-action="al-toggle" data-where="scout"><span>Alerts</span><b>'+alLive(alItems()).length+'</b></button>'+
+        '<button type="button" role="menuitem" class="triage-focus-popitem" data-action="scout-watch-more"><span>Auto / alerts / rows settings</span></button></div>';
       out+='<div class="triage-focus-popgroup"><span>Actions</span>'+
         '<button type="button" role="menuitem" class="triage-focus-popitem" data-action="triage-focus-open"><span>⛶ Focus</span></button>'+
         '<button type="button" role="menuitem" class="triage-focus-popitem" data-action="plans-jump"><span>Plans</span><b>'+normalisePlans(state.plans).length+'</b></button>'+
@@ -15457,7 +15466,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       if(s.activeTicker)return{text:'Evidence: '+s.activeTicker+' · '+settled+'/'+total,tone:'run',pct:pct,jumpTicker:s.activeTicker};
       if(s.nextTicker)return{text:'Next: '+s.nextTicker+' · '+settled+'/'+total,tone:'run',pct:pct,jumpTicker:s.nextTicker};
       if(s.batchState==='done'){
-        if(bgFresh)return{text:'Background '+s.bgAgeText+' · '+s.batchCount+'/'+total,tone:'ok',pct:pct};
+        if(bgFresh)return{text:s.batchCount+'/'+total+' · '+s.bgAgeText,tone:'ok',pct:pct};
         return{text:'Prices '+s.batchCount+'/'+total+' · evidence refreshing',tone:'run',pct:pct};
       }
       return{text:'Refreshing · '+settled+'/'+total,tone:'run',pct:pct};
@@ -15467,12 +15476,12 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     if(s.cancelled)return{text:'Stopped by you · '+s.done+'/'+total,tone:'warn',pct:pct};
     if(bgFresh){
       var lib=Math.max(0,Number(s.libraryCount)||0),n=Math.min(Math.max(0,Number(s.bgCount)||0),lib||Infinity);
-      return{text:'Background '+s.bgAgeText+(lib?' · '+n+'/'+lib:''),tone:'ok',pct:100};
+      return{text:(lib?n+'/'+lib+' · ':'')+s.bgAgeText,tone:'ok',pct:100};
     }
-    if(bgStale)return{text:'Background stale · '+s.bgAgeText,tone:'warn',pct:100};
-    if(s.bgStatus==='unavailable'||s.bgStatus==='empty')return{text:'Background not set up · phone queue',tone:'warn',pct:0};
+    if(bgStale)return{text:'Stale · '+s.bgAgeText,tone:'warn',pct:100};
+    if(s.bgStatus==='unavailable'||s.bgStatus==='empty')return{text:'Phone queue',tone:'warn',pct:0};
     if(total&&settled>=total)return{text:'Refresh complete · '+s.done+'/'+total,tone:'ok',pct:100};
-    return{text:'Background checking…',tone:'muted',pct:0};
+    return{text:'Checking…',tone:'muted',pct:0};
   }
   /* COIN-PROGRESS-4 (v8.7) · no separate Refreshing now section: progress
      lives inside each coin's row. While a job names a coin, tapping the
@@ -16129,10 +16138,12 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   function commandStripHtml() {
     function tab(pg,label,extra){var on=page===pg||(pg==='settings'&&(page==='manual'||page==='trend'||page==='updates'));
       return '<button type="button" class="cmd-btn '+(on?'on':'')+'" data-page="'+pg+'"'+(on?' aria-current="page"':'')+'>'+label+(extra||'')+'</button>';}
-    return '<div class="cmd-strip" role="toolbar" aria-label="Main navigation">'+
+    /* ULTRA-TOP-1 (v9.11): money/ticket/Train micro-line at the very top, then tabs */
+    return budgetBar(computeSession(state.trades, state.settings))+
+    '<div class="cmd-strip" role="toolbar" aria-label="Main navigation">'+
       tab('scout','SCOUT',alBadgeHtml())+tab('sizer','SIZER')+tab('journal','JOURNAL')+
       tab('market','MARKET')+tab('settings','MORE')+
-    '</div>'+budgetBar(computeSession(state.trades, state.settings))+alStripHtml();   // ALERT-LINE-1
+    '</div>'+alStripHtml();   // ALERT-LINE-1
   }
   document.addEventListener("change", function (e) {
     if (e.target && e.target.id === "settings-theme") setColorTheme(e.target.value);
@@ -16743,7 +16754,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         render();
       }
     } else if (action === "scout-watch-more") {
-      scoutWatchOpen = !scoutWatchOpen; scoutAlertPaint();
+      scoutWatchOpen = !scoutWatchOpen; try{triagePagePopClose();}catch(e){} scoutAlertPaint();
     } else if (action === "scout-row-style") {
       state.settings.scoutRowStyle = btn.getAttribute("data-style") || "compact"; save(); scoutAlertPaint(); triageUpdate(false);
     } else if (action === "scout-breakout-toggle") {
@@ -18297,16 +18308,16 @@ function triageUnfoldHtml(r, o){
       /* SCOUT-MINIMAL-HEADER-2 · presentation only; existing actions/menu retained. */
       var whisperBar='<div class="triage-whisper-bar triage-whisper-c triage-combined-controls scout-minimal-header">'+
         '<div class="triage-whisper-c-row">'+
-          '<h2 class="triage-whisper-c-title">Scout <span class="scout-minimal-count" id="triage-hub-counts">'+libraryPairs().length+'</span></h2>'+
+          '<div id="scout-refresh-progress-host" aria-live="polite">'+scoutRefreshProgressHtml()+'</div>'+
           '<button type="button" class="triage-whisper-c-icon triage-focus-icon" data-action="triage-search-toggle" aria-label="Search coins" aria-expanded="false" title="Search coins"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg></button>'+
           '<button type="button" class="triage-whisper-c-icon" id="triage-refresh" data-action="triage-refresh" data-minimal-header="true" aria-label="Refresh visible coins" title="Refresh visible coins">↻</button>'+
-          '<button type="button" class="triage-whisper-c-icon triage-focus-icon triage-whisper-c-more" data-action="triage-pop" data-pop="menu" aria-label="More Scout options" aria-expanded="false" title="More Scout options">⋯</button>'+
+          '<button type="button" class="triage-whisper-c-icon triage-focus-icon triage-whisper-c-more" data-action="triage-pop" data-pop="menu" aria-label="More Scout options" aria-expanded="false" title="More Scout options">⋯'+alBadgeHtml()+'</button>'+
         '</div>'+triagePageSearchRow()+
         '<div class="triage-pop" id="triage-pop" role="menu" aria-label="Scout options" hidden></div>'+
       '</div>';
       return '<section class="triage-page triage-compact-page'+(triageFocusHeaderMode==='auto'?' foldable':'')+'">'+
         '<div id="triage-scrim" hidden data-action="triage-close"></div>'+
-        whisperBar+'<div id="scout-refresh-progress-host" aria-live="polite">'+scoutRefreshProgressHtml()+'</div>'+scoutAlertBarHtml()+
+        whisperBar+scoutAlertBarHtml()+
         '<div class="triage-toast-row" id="triage-toast-row"'+((watchlistToast||triageRemoved)?'':' hidden')+'>'+
           '<p id="triage-toast" class="triage-toast" role="status" aria-live="polite">'+esc(watchlistToast||'')+'</p>'+
           '<button id="triage-undo-remove" type="button" data-action="triage-undo"'+(triageRemoved?'':' hidden')+'>Undo</button>'+

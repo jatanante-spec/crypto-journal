@@ -11,9 +11,9 @@ const pkg=JSON.parse(fs.readFileSync('package.json','utf8'));
 
 const start=styles.indexOf('/* TEXT-SIZE-1 (v9.5)');
 check(start>0,'TEXT-SIZE-1 layer present');
-const layer=styles.slice(start);
+const layer=styles.slice(start,styles.indexOf('/* ULTRA-TOP-1'));
 check(styles.trimEnd().endsWith('</style>'),'layer inside the style tag, nothing after it');
-check(start>styles.indexOf('COIN-PROGRESS-4'),'layer is last, wins the cascade deliberately');
+check(start>styles.indexOf('COIN-PROGRESS-4'),'layer after coin-progress (ULTRA-TOP-1 v9.11 squeezes header only after it)');
 
 /* text only: strip comments, then every declaration must be font-size
    or a --sm-* type token */
@@ -66,7 +66,7 @@ check(runtime.includes('font-size:24.6px'),'sign-in title 22 -> 24.6');
 check(runtime.includes('.cj-small{font-size:14px'),'sign-in small 12.5 -> 14');
 
 /* version + What's new */
-check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"),'version v9.5');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"),'version v9.5');
 check(app.includes('Bigger text, same boxes (v9.5)')&&
   app.indexOf('Queue watchdog (v9.6)')<app.indexOf('Bigger text, same boxes (v9.5)'),
   "What's new v9.6 newest, v9.5 kept");

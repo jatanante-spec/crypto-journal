@@ -132,7 +132,7 @@ const label = el('label', [], { ancestors: [{ tag: 'div', classes: ['field'] }] 
 check(winner(label, 'font-size').value === '14.6px', 'cascade: field label 14.6px (v9.5)');
 
 const navBtn = el('button', ['cmd-btn'], { ancestors: [{ tag: 'nav', classes: ['cmd-strip'] }] });
-check(winner(navBtn, 'min-height').value === '44px', 'cascade: main nav 44px target (not 34px)');
+check(winner(navBtn, 'min-height').value === '34px', 'cascade: main nav squeezed 34px (v9.11 ultra-minimal top)');
 check(winner(navBtn, 'border-radius').value === '0', 'cascade: main nav plain text (v8.1 slim header)');
 
 const weekly = el('section', ['weekly-structure-panel']);
@@ -192,7 +192,7 @@ check(runtime.includes('border-radius:24px') && runtime.includes('border-radius:
   'sign-in soft shapes kept');
 
 /* ---------- version + What's new ---------- */
-check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"), 'version v8');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"), 'version v8');
 check(app.includes('One unified look (v8)'), "What's new v8");
 check(app.indexOf('Slim header (v8.1)') < app.indexOf('One unified look (v8)'),
   "What's new newest first");

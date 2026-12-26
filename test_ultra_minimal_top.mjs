@@ -1,0 +1,25 @@
+/* v9.11 ultra-minimal top. John: squeeze top only, coin rows stay. */
+import fs from 'node:fs';
+let pass=0,fail=0;const check=(c,m)=>{(c?pass++:fail++);console.log((c?'PASS ':'FAIL ')+m);};
+const app=fs.readFileSync('apps-script/JavaScript.html','utf8');
+const styles=fs.readFileSync('apps-script/Styles.html','utf8');
+const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
+const strip=app.slice(app.indexOf('function commandStripHtml'),app.indexOf('document.addEventListener("change"'));
+check(strip.indexOf('budgetBar(')<strip.indexOf('cmd-strip'),'money/ticket/Train line before tabs (very top)');
+check(app.includes("text:(lib?n+'/'+lib+' · ':'')+s.bgAgeText"),'status is count + age, no Background wording');
+check(!app.includes("'Background '+s.bgAgeText"),'old Background wording gone from status line');
+const whisper=app.slice(app.indexOf('var whisperBar='),app.indexOf("return '<section class=\"triage-page triage-compact-page"));
+check(whisper.includes('id="scout-refresh-progress-host"'),'status host inside single Scout line');
+check(!whisper.includes('triage-whisper-c-title'),'Scout title gone from compact top');
+check(whisper.includes('triage-search-toggle')&&whisper.includes('data-action="triage-refresh"')&&whisper.includes('data-pop="menu"'),'search/refresh/menu icons kept');
+check(whisper.includes('alBadgeHtml()'),'alert count badge on menu button');
+check(app.includes("if(!scoutWatchOpen&&!alOpen.scout)return '<div class=\"scout-watch\" id=\"scout-watch\" hidden></div>';"),'settings/alert bar hidden until opened');
+check(app.includes('Auto / alerts / rows settings')&&app.includes('data-action="al-toggle" data-where="scout"'),'settings + alerts reachable from menu');
+for(const a of ['scout-watch','scout-breakout-toggle','scout-view-mode-toggle','scout-row-style'])check(app.includes(a),'function kept: '+a);
+const layer=styles.slice(styles.indexOf('ULTRA-TOP-1'));
+check(layer.includes('.budget-bar')&&layer.includes('font-size:11px'),'micro money line');
+check(layer.includes('.cmd-btn{min-height:34px'),'tabs squeezed');
+check(!/su-toggle|su-badges|triage-unified-row|scout-unified-minimal/.test(layer),'coin rows untouched by squeeze layer');
+check(app.includes('Ultra-minimal top (v9.11)'),'Updates entry');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"),'version v9.11');
+console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

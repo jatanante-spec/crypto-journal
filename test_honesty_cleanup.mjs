@@ -218,7 +218,7 @@ check(!app.includes('sampleBook(pair).closes.slice()'),
 }
 
 /* ---- 10. Version + wiring ---- */
-check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"), 'version v9.3');
+check(runtime.includes("window.CJ_VERSION = 'v9.11 · 26 Dec 2026'"), 'version v9.3');
 check(app.includes('Honesty cleanup (v9.3)') &&
       app.indexOf('Honesty cleanup (v9.3)') < app.indexOf('Stop data loss (v9.2)'),
   "What's new v9.3 newest");
