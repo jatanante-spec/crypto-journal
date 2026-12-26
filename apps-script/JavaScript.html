@@ -1038,9 +1038,9 @@
     }
     if (live && live.market && live.market.hourlyFeed) book.market.hourlyFeed = live.market.hourlyFeed;
     if (live && live.hourly && live.hourly.length >= 15) {
-      book.hourly = live.hourly.slice(-168);
+      book.hourly = live.hourly.slice(-216);
       if (live.hourlyVolumes && live.hourlyVolumes.length) book.hourlyVolumes = live.hourlyVolumes.slice(-168);
-      if (live.hourlyAts && live.hourlyAts.length) book.hourlyAts = live.hourlyAts.slice(-168);
+      if (live.hourlyAts && live.hourlyAts.length) book.hourlyAts = live.hourlyAts.slice(-216);
     }
     book.market.scoutPeekStatus='success';
     book.market.scoutPeekStatusAt=new Date().toISOString();
@@ -5835,8 +5835,8 @@
   var pcStore=null,pcStorageWarning='',pcOverlay=true,pcCandleView=false,pcDialogCoin=null;
   function pcLoad(){if(pcStore)return pcStore;try{var raw=JSON.parse(localStorage.getItem('pattern-compass-pc1')||'null');if(raw&&raw.version===1&&raw.coins&&typeof raw.coins==='object'&&!Array.isArray(raw.coins)&&Array.isArray(raw.events)){raw.events=raw.events.filter(function(e){return e&&typeof e==='object'&&typeof e.coin==='string';}).slice(-300);pcStore=raw;};}catch(e){}if(!pcStore)pcStore={version:1,coins:{},events:[]};return pcStore;}
   function pcSave(){var st=pcLoad();st.events=st.events.slice(-300);var keys=Object.keys(st.coins).sort(function(a,b){return String(st.coins[b].observedAt||'').localeCompare(String(st.coins[a].observedAt||''));});keys.slice(150).forEach(function(k){delete st.coins[k];});try{localStorage.setItem('pattern-compass-pc1',JSON.stringify(st));pcStorageWarning='';}catch(e){pcStorageWarning='Pattern history could not be saved on this device.';}}
-  function pcInput(ticker,book,c){var m=book.market||{},feed=m.hourlyFeed||{},pair=allPairsList(state.settings).filter(function(p){return p.ticker===ticker;})[0],rows=m.hourlyOhlc,valid=!!(c.ready&&feed.version===1&&feed.status==='READY'&&pair&&feed.coinId===pair.id&&feed.currency===String(pair.vs||'gbp').toLowerCase()&&Array.isArray(rows)&&rows.length===c.prices.length&&feed.barAt===c.ats[c.ats.length-1]&&m.atrDataVersion===2&&Number(m.atrHourly)>0&&isFinite(Number(m.atrHourly))),bars=[];
-    if(valid)rows.forEach(function(r,i){if(!Array.isArray(r)||r.length!==5||r[0]!==c.ats[i]||Date.parse(r[0])>=Math.floor(Date.now()/3600000)*3600000||![r[1],r[2],r[3],r[4]].every(function(v){return typeof v==='number'&&isFinite(v)&&v>0;})||r[2]<Math.max(r[1],r[3],r[4])||r[3]>Math.min(r[1],r[2],r[4])||Math.abs(r[4]-c.prices[i])>Math.abs(c.prices[i])*1e-10){valid=false;return;}bars.push({at:r[0],o:r[1],h:r[2],l:r[3],c:r[4]});});
+  function pcInput(ticker,book,c){var m=book.market||{},feed=m.hourlyFeed||{},pair=allPairsList(state.settings).filter(function(p){return p.ticker===ticker;})[0],rows=m.hourlyOhlc,valid=!!(c.ready&&feed.version===1&&feed.status==='READY'&&pair&&feed.coinId===pair.id&&feed.currency===String(pair.vs||'gbp').toLowerCase()&&Array.isArray(rows)&&rows.length>=15&&rows.length<=c.prices.length&&feed.barAt===c.ats[c.ats.length-1]&&m.atrDataVersion===2&&Number(m.atrHourly)>0&&isFinite(Number(m.atrHourly))),bars=[];
+    if(valid)rows.forEach(function(r,i){var ri=c.prices.length-rows.length+i;if(!Array.isArray(r)||r.length!==5||r[0]!==c.ats[ri]||Date.parse(r[0])>=Math.floor(Date.now()/3600000)*3600000||![r[1],r[2],r[3],r[4]].every(function(v){return typeof v==='number'&&isFinite(v)&&v>0;})||r[2]<Math.max(r[1],r[3],r[4])||r[3]>Math.min(r[1],r[2],r[4])||Math.abs(r[4]-c.prices[ri])>Math.abs(c.prices[ri])*1e-10){valid=false;return;}bars.push({at:r[0],o:r[1],h:r[2],l:r[3],c:r[4]});});
     return {ready:valid,bars:valid?bars:[],context:c,atr:Number(m.atrHourly),source:JSON.stringify([pair?pair.id:ticker,feed.currency||'',feed.source||'']),provider:feed.source||'Hourly source unavailable',coin:ticker};
   }
   function pcDerive(input,prior){var c=input.context||{},bars=input.bars||[],last=bars[bars.length-1],now=last?last.at:null,o={version:'PC1-retest-1',code:'UNAVAILABLE',at:now,lastClose:last?last.c:null,lastOHLC:last?JSON.stringify([last.o,last.h,last.l,last.c]):null,source:input.source,provider:input.provider,ref:null,refAt:null,refConfirmedAt:null,low:null,lowAt:null,atr:null,breakAt:null,reason:'Fresh validated hourly OHLC and ATR are needed. Price-only structure can still be inspected separately.'};
@@ -12824,8 +12824,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("26 Dec 2026 — Real MACD hours (v9.10)",
+          "<p class=\"update-when\">Latest. Indicator data — no gate, sizing or journal rule changed.</p>" +
+          "<p>MA/MACD could never finish warming up: it needs <b>50 completed 4h bars</b> but the app only kept 168 hours (41 bars max). It now keeps <b>9 days of hourly closes</b> so the real reading appears after a refresh, and <b>warming is amber</b> (wait) with an honest count of bars still needed.</p>", true) +
         manualSec("26 Dec 2026 — Colour every part (v9.9)",
-          "<p class=\"update-when\">Latest. Scout readability — no gate, sizing or journal rule changed.</p>" +
+          "<p class=\"update-when\">Previous pass. Scout readability — no gate, sizing or journal rule changed.</p>" +
           "<p>RSI and MA/MACD now colour <b>every part</b>: MA and MACD each green or red on their own even when they disagree, daily MA fraction split green/red, and RSI soft-tinted by side of 50 with strong green/red at extremes. Chips are bolder so colours read at a glance.</p>", true) +
         manualSec("26 Dec 2026 — All tappables + colours (v9.8)",
           "<p class=\"update-when\">Previous pass. Scout readability — no gate, sizing or journal rule changed.</p>" +
@@ -15631,9 +15634,9 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       var evidenceAt=snapshotMs(row.evidence_at);
       var hourlyOk=ev&&Array.isArray(ev.hourly)&&ev.hourly.length>=15&&Array.isArray(ev.hourlyAts)&&ev.hourlyAts.length===ev.hourly.length;
       if(hourlyOk&&evidenceAt>snapshotMs(m.evidenceAt)&&evidenceAt>=snapshotMs(m.lastFetchedAt)){
-        book.hourly=ev.hourly.slice(-168);
+        book.hourly=ev.hourly.slice(-216);
         if(Array.isArray(ev.hourlyVolumes)&&ev.hourlyVolumes.length)book.hourlyVolumes=ev.hourlyVolumes.slice(-168);
-        book.hourlyAts=ev.hourlyAts.slice(-168);
+        book.hourlyAts=ev.hourlyAts.slice(-216);
         if(Array.isArray(ev.closes)&&ev.closes.length>=14){
           var norm=normalizeCloses(ev.closes);
           if(norm.length>=14){book.closes=norm;if(ev.dailyMeta)m.dailyMeta=ev.dailyMeta;}
@@ -17065,9 +17068,9 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
           if (payload.market && payload.market.hourlyFeed) state.market.hourlyFeed = payload.market.hourlyFeed;
           if (payload.market && payload.market.climateCtx) state.market.climateCtx = payload.market.climateCtx;
           if (payload.hourly && payload.hourly.length >= 15) {
-            state.hourly = payload.hourly.slice(-168);
+            state.hourly = payload.hourly.slice(-216);
             if (payload.hourlyVolumes && payload.hourlyVolumes.length) state.hourlyVolumes = payload.hourlyVolumes.slice(-168);
-            if (payload.hourlyAts && payload.hourlyAts.length) state.hourlyAts = payload.hourlyAts.slice(-168);
+            if (payload.hourlyAts && payload.hourlyAts.length) state.hourlyAts = payload.hourlyAts.slice(-216);
           }
           state.market.evidenceAt = state.market.lastFetchedAt;
           save();
@@ -17959,10 +17962,10 @@ function triageUnfoldHtml(r, o){
         }
         o.ma={above:above,bullish:bullish,ma20:ma20,macd:line[j],signal:sig[j],cross:pc&&mc,priceCross:pc,macdCross:mc};
       }
-      var v=input.volumes||[], rows=input.ohlc||[], volumeReady=input.volumeTrusted&&v.length===p.length&&v.every(function(x){return typeof x==='number'&&isFinite(x)&&x>=0;});
+      var v=input.volumes||[], rows=input.ohlc||[], vOff=p.length-v.length, rOff=p.length-rows.length, volumeReady=input.volumeTrusted&&vOff>=0&&v.length>=21&&v.every(function(x){return typeof x==='number'&&isFinite(x)&&x>=0;});
       if(volumeReady&&v.length>=21){var priorV=v.slice(-21,-1).slice().sort(function(x,y){return x-y;});var avg=(priorV[9]+priorV[10])/2;if(avg>0)o.volume={ratio:v[v.length-1]/avg,average:avg,current:v[v.length-1]};}
-      var validRows=rows.length===p.length&&rows.every(function(r,i){return Array.isArray(r)&&r.length===5&&r[0]===a[i]&&r.slice(1).every(function(x){return typeof x==='number'&&isFinite(x)&&x>0;})&&r[2]>=Math.max(r[1],r[3],r[4])&&r[3]<=Math.min(r[1],r[2],r[4])&&Math.abs(r[4]-p[i])<=p[i]*1e-10;});
-      if(volumeReady&&validRows){var positive=0,negative=0;for(i=p.length-14;i<p.length;i++){var tp=(rows[i][2]+rows[i][3]+rows[i][4])/3, prev=(rows[i-1][2]+rows[i-1][3]+rows[i-1][4])/3;if(tp>prev)positive+=tp*v[i];else if(tp<prev)negative+=tp*v[i];}if(positive+negative>0)o.mfi=negative===0?100:100-100/(1+positive/negative);}
+      var validRows=rOff>=0&&rows.length>=15&&rows.every(function(r,i){return Array.isArray(r)&&r.length===5&&r[0]===a[rOff+i]&&r.slice(1).every(function(x){return typeof x==='number'&&isFinite(x)&&x>0;})&&r[2]>=Math.max(r[1],r[3],r[4])&&r[3]<=Math.min(r[1],r[2],r[4])&&Math.abs(r[4]-p[rOff+i])<=p[rOff+i]*1e-10;});
+      if(volumeReady&&validRows&&rows.length===v.length){var positive=0,negative=0;for(i=rows.length-14;i<rows.length;i++){var tp=(rows[i][2]+rows[i][3]+rows[i][4])/3, prev=(rows[i-1][2]+rows[i-1][3]+rows[i-1][4])/3;if(tp>prev)positive+=tp*v[i];else if(tp<prev)negative+=tp*v[i];}if(positive+negative>0)o.mfi=negative===0?100:100-100/(1+positive/negative);}
       var daily=input.daily||[];
       if(daily.length>=20&&daily.every(function(x){return typeof x==='number'&&isFinite(x)&&x>0;})){
         var last=daily[daily.length-1],levels=[20,50].map(function(period){return {period:period,value:daily.length>=period?mean(daily.slice(-period)):null};});
@@ -17986,7 +17989,7 @@ function triageUnfoldHtml(r, o){
       if(!o.ready)return '<div class="sbr-badges">'+badge(ticker,'Indicators · unavailable','muted')+'</div>';
       s+=badgeParts(ticker,'RSI '+num(o.rsi,0)+' · 1h',part('RSI '+num(o.rsi,0),rsiTone(o.rsi))+' · 1h','rsi');
       if(o.ma){var maLabel=(o.ma.cross?'CROSSOVER':(o.ma.priceCross?'⚡ ':'')+'MA'+(o.ma.above?'↑':'↓')+' MACD'+(o.ma.bullish?'↗':'↘'))+' · 4h';s+=badgeParts(ticker,maLabel,o.ma.cross?part('CROSSOVER','green')+' · 4h':(o.ma.priceCross?'⚡ ':'')+part('MA'+(o.ma.above?'↑':'↓'),o.ma.above?'green':'red')+' '+part('MACD'+(o.ma.bullish?'↗':'↘'),o.ma.bullish?'green':'red')+' · 4h','macd');}
-      else s+=badge(ticker,'MA/MACD · warming '+o.fourHourCount+'/50','muted','macd');
+      else s+=badge(ticker,'MA/MACD · warming '+o.fourHourCount+'/50','amber','macd');
       if(o.mfi!=null&&(o.mfi<30||o.mfi>70))s+=badge(ticker,'MFI '+num(o.mfi,0)+' · 1h',o.mfi<30?'green':'red','mfi');
       if(o.volume&&o.volume.ratio>=2)s+=badge(ticker,'VOL '+num(o.volume.ratio,1)+'× · 1h','green','volume');
       if(o.alignment)s+=badgeParts(ticker,'MA '+o.alignment.up+'/'+o.alignment.available+' · daily',part('MA '+o.alignment.up,o.alignment.up>0?'green':'red')+part('/'+o.alignment.available+' · daily',o.alignment.up<o.alignment.available?'red':'green'),'daily');
@@ -18003,7 +18006,7 @@ function triageUnfoldHtml(r, o){
         if(o.updating)content+='<p class="sbr-updating">Updating now — readings below are the last completed evidence until this coin finishes.</p>';
         if(kind!=='daily')content+=line('Source',o.source)+line('Last hourly candle starts',o.at);
         if(kind==='rsi')content+=line('RSI · 1h / Wilder 14',num(o.rsi,1)+(o.rsi<=30?' · oversold':o.rsi>=70?' · overbought':o.rsi<50?' · below 50':o.rsi>50?' · above 50':' · at 50'),rsiTone(o.rsi))+'<p>Strong green at 30 or below, strong red at 70 or above; soft green below 50, soft red at or above 50, so direction shows without claiming oversold or overbought. This is not entry approval.</p>';
-        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'▲ Above':'▼ Below',o.ma.above?'green':'red')+line('MACD · 4h / 12,26,9',o.ma.bullish?'▲ Above signal':'▼ Below signal',o.ma.bullish?'green':'red')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None',o.ma.cross?'green':'muted')+'<p>Completed UTC-aligned 4h bars. Green is bullish, red bearish, muted neutral. Each part is coloured on its own; mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars');
+        else if(kind==='macd')content+=o.ma?line('4h MA20',o.ma.above?'▲ Above':'▼ Below',o.ma.above?'green':'red')+line('MACD · 4h / 12,26,9',o.ma.bullish?'▲ Above signal':'▼ Below signal',o.ma.bullish?'green':'red')+line('Bullish crosses in last two 4h bars',o.ma.cross?'Both':o.ma.priceCross?'Price / MA20':o.ma.macdCross?'MACD / signal':'None',o.ma.cross?'green':'muted')+'<p>Completed UTC-aligned 4h bars. Green is bullish, red bearish, muted neutral. Each part is coloured on its own; mixed arrows are not a confirmed dual bullish signal.</p>':line('MA/MACD warm-up',o.fourHourCount+' / 50 completed UTC-aligned 4h bars','amber')+'<p>Needs '+(50-o.fourHourCount)+' more completed 4h bars — 200 clean consecutive hours in total. A gap in the hourly data resets the count, so this completes after a refresh once enough clean hours exist; it does not fill in by waiting on this screen. Amber means wait, not bearish.</p>';
         else if(kind==='mfi')content+=line('MFI · 1h / typical price × volume',o.mfi==null?'Unavailable · validated OHLC and volume required':num(o.mfi,1)+(o.mfi<30?' · oversold':o.mfi>70?' · overbought':' · neutral'),o.mfi==null?'muted':o.mfi<30?'green':o.mfi>70?'red':'muted')+'<p>Existing badge thresholds: below 30 green; above 70 red. No missing values are substituted.</p>';
         else if(kind==='volume')content+=line('Volume / previous 20-hour mean',o.volume?num(o.volume.ratio,2)+'×':'Unavailable',o.volume&&o.volume.ratio>=2?'green':'muted')+'<p>Green highlights the existing 2× or greater volume threshold. This is activity, not a buy signal.</p>';
         else if(kind==='daily'){

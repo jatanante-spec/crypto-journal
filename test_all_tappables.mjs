@@ -28,6 +28,6 @@ check(app.includes('su-age-stale')&&app.includes('su-age-failed')&&css.includes(
 check(app.includes("vBtn('verdict-nogo'")&&app.includes("triageFilter.indexOf('verdict-')===0"),'verdict counts tap to filter');
 check(app.includes("?'all':b.dataset.filter"),'verdict filter toggles off');
 check(app.includes('All tappables + colours (v9.8)'),'Updates entry');
-check(runtime.includes("window.CJ_VERSION = 'v9.9 · 26 Dec 2026'"),'version v9.8');
+check(runtime.includes("window.CJ_VERSION = 'v9.10 · 26 Dec 2026'"),'version v9.8');
 check(pkg.scripts.test.includes('test_all_tappables.mjs'),'suite wired into npm test');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

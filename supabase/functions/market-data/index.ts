@@ -276,11 +276,11 @@ function bpKrakenPack_(rows){
   const tail=validatedHourlyTail_(pack),atr=atrFromBars_(tail.bars);
   if(!(atr>0&&isFinite(atr)))throw new Error('Invalid hourly ATR');
   const support=hourlyAdx_(tail.bars,tail.ats[tail.ats.length-1]);if(support)support.source='Kraken 60m OHLC';
-  return {closes:tail.closes,volumes:tail.volumes,ats:tail.ats,ohlc:tail.bars.map(function(b,i){return [tail.ats[i],b.o,b.h,b.l,b.c];}),atrHourly:atr,trendSupport:support,swing4h:swing4h};
+  return {closes:tail.closes,volumes:tail.volumes,ats:tail.ats,ohlc:tail.bars.map(function(b,i){return [tail.ats[tail.ats.length-tail.bars.length+i],b.o,b.h,b.l,b.c];}),atrHourly:atr,trendSupport:support,swing4h:swing4h};
 }
 
 /* SWING4H-1 · completed UTC 4-hour bars for the Sizer swing plan, built from the FULL hourly series
-   before the 168-hour trim (so the hourly arrays the app receives are unchanged). A bucket needs at
+   before the hourly trim. A bucket needs at
    least 3 of its 4 hours; only buckets that ended before the current hour are kept; last 84 = 14 days.
    Values are rounded to 6 significant figures to keep the synced book small. */
 function swing4hBars_(ats, bars) {
@@ -310,7 +310,11 @@ function validatedHourlyTail_(pack) {
   const last = Date.parse(ats[ats.length - 1]);
   if (!isFinite(last) || Date.now() - last > 3 * 3600000) throw new Error("Hourly data is stale.");
   start = Math.max(start, ats.length - HOURLY_KEEP_);
-  return { closes: pack.closes.slice(start), volumes: pack.volumes.slice(start), ats: ats.slice(start), bars: pack.bars ? pack.bars.slice(start) : [] };
+  // REAL-MACD-1 (v9.10): closes+timestamps keep 216h (9d) so 50 completed 4h
+  // bars are reachable (168h capped at 41); volumes/OHLC bars stay 168h,
+  // aligned to the tail of the closes.
+  const barStart = Math.max(start, ats.length - HOURLY_OHLC_KEEP_);
+  return { closes: pack.closes.slice(start), volumes: pack.volumes.slice(barStart), ats: ats.slice(start), bars: pack.bars ? pack.bars.slice(barStart) : [] };
 }
 
 /** Bucket CG price/volume rows into true 1h bars (ts in ms). */
@@ -347,8 +351,10 @@ function atrFromCloseSeries_(closes) {
   return sum / window.length;
 }
 
-/** Keep ~7d of hourly bars for swing lows/highs (Market map + Dip zones). */
-var HOURLY_KEEP_ = 168;
+/** REAL-MACD-1 (v9.10): keep 216h (9d) of hourly closes+timestamps so MA/MACD
+ *  can reach 50 completed 4h bars; volumes/OHLC stay 168h (7d). */
+var HOURLY_KEEP_ = 216;
+var HOURLY_OHLC_KEEP_ = 168;
 
 async function fetchHourlyFromCoinGecko_(id, currency) {
   const base = "https://api.coingecko.com/api/v3/coins/" + encodeURIComponent(id) +
@@ -362,7 +368,7 @@ async function fetchHourlyFromCoinGecko_(id, currency) {
 }
 
 async function fetchHourlyFromYahoo_(ticker, currency) {
-  const chart = await yahooChart_(ticker, currency, "60m", "15d");   // SWING4H-1: 15 days for the 4-hour swings; hourly arrays are still trimmed to 168
+  const chart = await yahooChart_(ticker, currency, "60m", "15d");   // 15 days fetched; closes trimmed to 216h, OHLC/volumes to 168h
   const raw = chart.indicators && chart.indicators.quote && chart.indicators.quote[0];
   if (!raw) throw new Error("Yahoo hourly had no quote.");
   const pack = { closes: [], volumes: [], ats: [], bars: [] };
@@ -382,7 +388,7 @@ async function fetchHourlyFromYahoo_(ticker, currency) {
   });
   const swing4h = swing4hBars_(pack.ats, pack.bars);
   const tail = validatedHourlyTail_(pack);
-  return {closes:tail.closes, volumes:tail.volumes, ats:tail.ats, ohlc:tail.bars.map(function(b,i){return [tail.ats[i],b.o,b.h,b.l,b.c];}),atrHourly:atrFromBars_(tail.bars),trendSupport:hourlyAdx_(tail.bars,tail.ats[tail.ats.length-1]),swing4h:swing4h};
+  return {closes:tail.closes, volumes:tail.volumes, ats:tail.ats, ohlc:tail.bars.map(function(b,i){return [tail.ats[tail.ats.length-tail.bars.length+i],b.o,b.h,b.l,b.c];}),atrHourly:atrFromBars_(tail.bars),trendSupport:hourlyAdx_(tail.bars,tail.ats[tail.ats.length-1]),swing4h:swing4h};
 }
 
 async function fetchAtr(coinId, vs, ticker) {
@@ -1493,9 +1499,9 @@ async function cronRefreshV1() {
         const evidence = {
           version: 1,
           closes: closes, closesAt: closesAt, dailyMeta: dailyMeta,
-          hourly: (pack.closes || []).slice(-168),
+          hourly: (pack.closes || []).slice(-216),
           hourlyVolumes: (pack.volumes || []).slice(-168),
-          hourlyAts: (pack.ats || []).slice(-168),
+          hourlyAts: (pack.ats || []).slice(-216),
           hourlyOhlc: (pack.ohlc || []).slice(-168),
           atrHourly: Number(pack.atrHourly) || 0,
           atrDataVersion: 2,
