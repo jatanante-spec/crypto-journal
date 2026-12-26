@@ -12171,6 +12171,24 @@ p.ns-mut{margin:6px 0}
 .insight-bar-label{font-size:11.5px;color:#a7b4cf;text-align:center;line-height:1.25}
 .insight-export{min-height:44px}
 
+/* ALL-TAPPABLES-1 (v9.8) · one colour rule: green good, red bad, amber wait, muted neutral */
+#main .uv2 .uc-chip.badge.score-good{color:var(--go,#3ddc97);background:rgba(61,220,151,.10);border:1px solid rgba(61,220,151,.3)}
+#main .uv2 .uc-chip.badge.score-wait{color:var(--wait,#e0a83a);background:rgba(224,168,58,.10);border:1px solid rgba(224,168,58,.3)}
+#main .uv2 .uc-chip.badge.score-bad{color:var(--no,#ff718e);background:rgba(255,113,142,.10);border:1px solid rgba(255,113,142,.3)}
+#main .uv2 .uc-chip.badge .days-urgent{color:var(--no,#ff718e)}#main .uv2 .uc-chip.badge .days-warn{color:var(--wait,#e0a83a)}#main .uv2 .uc-chip.badge .days-info{color:var(--muted,#8fa0b8)}
+#main .uv2 button.dd-tag{cursor:pointer;background:rgba(61,220,151,.10);border-color:rgba(61,220,151,.35);color:var(--go,#3ddc97)}
+#main .chip.recovery{background:rgba(61,220,151,.10);color:var(--go,#3ddc97);border-color:rgba(61,220,151,.35)}
+#main .chip.timeframe.mixed{color:var(--wait,#e0a83a);background:rgba(224,168,58,.10);border:1px solid rgba(224,168,58,.3)}
+#main button.chip,#main button.uc-chip.badge{cursor:pointer;font:inherit}
+#main .scout-unified-minimal .su-badges .conf-badge-btn.low{color:#f87171!important}
+.sbr-amber-text{color:#f5c66b}
+#main .su-age-stale,#main .su-state-stale{color:var(--wait,#e0a83a)!important;font-weight:700}
+#main .su-age-failed,#main .su-state-failed{color:var(--no,#ff718e)!important;font-weight:700}
+#main .pf-count-btn{display:inline-flex;align-items:center;gap:6px;background:transparent;border:1px solid transparent;border-radius:999px;padding:2px 7px;cursor:pointer;font:inherit;flex-shrink:0}
+#main .pf-count-btn.on{border-color:var(--border,#43516a);background:var(--panel,#182338)}
+#main .uni-why p.why-highlight{outline:1px solid rgba(224,168,58,.6);background:rgba(224,168,58,.08);border-radius:6px}
+#main button.uc-light{background:transparent;border:0;cursor:pointer;font:inherit;padding:0}
+#main .uv2-medium .uc-tiles button.uc-light{padding:4px 2px;border:1px solid #263e63}
 /* SOFT-MODERN-1 (v5) · one consistency layer across all 8 existing looks
    (Amber/Blue/Coral palettes + Obsidian/Amber Night/Night Vision/Paper/Mono).
    Presentation only: colours come from each look's own tokens, so verdict
@@ -12615,4 +12633,5 @@ body.command-strip-mode #main .scout-unified-minimal .uni-why p{font-size:11.2px
 body.command-strip-mode #main .scout-unified-minimal .su-context .uc-l3{font-size:11.2px!important}
 body.command-strip-mode #main .scout-unified-minimal .triage-ledger-actions button{font-size:12.3px!important}
 body.command-strip-mode #main #triage-rows .scout-unified-minimal button.su-refresh-retry{font-size:10.1px!important}
+
 </style>
