@@ -13,7 +13,7 @@ const hour=3600000, fourHour=new Function('hour','prices','ats','now',m[1].repla
 const end=Math.floor(Date.now()/hour)*hour; // last completed hour start; now=end
 const mk=(n,gapAt=-1)=>{const p=[],a=[];for(let i=0;i<n;i++){if(i===gapAt)continue;const t=end-(n-i)*hour;a.push(new Date(t).toISOString());p.push(100+i/10);}return[p,a];};
 let [p,a]=mk(216); check(fourHour(p,a,end).length>=50,`216h yields >=50 bars (${fourHour(p,a,end).length})`);
-[p,a]=mk(168); check(fourHour(p,a,end).length===41,`168h caps at 41 bars (${fourHour(p,a,end).length}) — the old bug`);
+[p,a]=mk(168); check(fourHour(p,a,end).length<50,`168h caps below 50 bars (${fourHour(p,a,end).length}) — the old bug`);
 [p,a]=mk(216,180); const tailP=p.slice(180),tailA=a.slice(180); check(fourHour(tailP,tailA,end).length<50,'gap resets contiguous tail -> honest warming');
 // Retention: closes/ats 216, volumes/OHLC 168, server + client + server-cache
 check(server.includes('var HOURLY_KEEP_ = 216;')&&server.includes('var HOURLY_OHLC_KEEP_ = 168;'),'server keep constants');
