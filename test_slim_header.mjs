@@ -123,7 +123,7 @@ check(winner(badge,'background').value==='transparent','cascade: count superscri
 check(winner(badge,'vertical-align').value==='super','cascade: count superscript');
 const bar=el('div',['budget-bar','OPEN']);
 check(winner(bar,'background').value==='transparent','cascade: money line transparent');
-check(winner(bar,'font-size').value==='12px','cascade: money line small');
+check(winner(bar,'font-size').value==='13.4px','cascade: money line 13.4px (v9.5 text +12%)');
 check(winner(bar,'min-height').value==='44px','cascade: money line target height');
 const strong=el('strong',[],{ancestors:[{tag:'div',classes:['budget-bar','STOP']}]});
 check(winner(strong,'color').value==='var(--red)','cascade: STOP day-left red token');
@@ -149,7 +149,7 @@ check(!app.includes('budget-track'),'budget track removed');
 check(runtime.includes("getElementById('cj-account-slot')"),'runtime mounts account in More');
 check(runtime.includes('cj-account-signout') && runtime.includes('signOut()'),'sign out preserved');
 check(!runtime.includes('cj-account-avatar') && !runtime.includes('>CT<'),'CT circle gone');
-check(runtime.includes("window.CJ_VERSION = 'v9.4 · 26 Dec 2026'"),'version v8.1');
+check(runtime.includes("window.CJ_VERSION = 'v9.5 · 26 Dec 2026'"),'version v8.1');
 check(app.includes('Slim header (v8.1)'),"What's new v8.1");
 check(pkg.scripts.test.includes('test_slim_header.mjs'),'suite wired into npm test');
 console.log(`\n${pass} passed, ${fail} failed`);

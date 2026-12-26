@@ -112,24 +112,24 @@ check(winner(card, 'padding').value === '16px', 'cascade: card padding 16px (not
 check(winner(card, 'background').value === 'var(--panel)', 'cascade: card surface is look token');
 
 const title = el('h2', [], { ancestors: [{ tag: 'div', classes: ['page-head'] }] });
-check(winner(title, 'font-size').value === '24px', 'cascade: page title 24px shared header (not 16px dense)');
+check(winner(title, 'font-size').value === '26.9px', 'cascade: page title 26.9px shared header (v9.5 text +12%, not 16px dense)');
 const jTitle = el('h2', [], { ancestors: [{ tag: 'div', classes: ['journal-mega'] }] });
-check(winner(jTitle, 'font-size').value === '24px', 'cascade: Journal header matches page header');
+check(winner(jTitle, 'font-size').value === '26.9px', 'cascade: Journal header matches page header');
 
 const btn = el('button', ['btn']);
 check(winner(btn, 'min-height').value === '44px', 'cascade: primary button 44px target');
 check(winner(btn, 'border-radius').value === 'var(--sm-radius-pill)', 'cascade: primary button pill');
-check(winner(btn, 'font-size').value === '14px', 'cascade: primary button 14px type');
+check(winner(btn, 'font-size').value === '15.7px', 'cascade: primary button 15.7px type (v9.5)');
 const btn2 = el('button', ['btn', 'secondary']);
 check(winner(btn2, 'border-radius').value === 'var(--sm-radius-control)', 'cascade: secondary button soft control radius');
 
 const input = el('input', [], { ancestors: [{ tag: 'div', classes: ['field'] }] });
 check(winner(input, 'border-radius').value === 'var(--sm-radius-control)', 'cascade: ticket input soft radius (not 3px)');
-check(winner(input, 'font-size').value === '15px', 'cascade: ticket input 15px desktop (not 11px)');
+check(winner(input, 'font-size').value === '16.8px', 'cascade: ticket input 16.8px desktop (v9.5, not 11px)');
 check(winner(input, 'min-height').value === '44px', 'cascade: ticket input 44px');
 check(winner(input, 'background').value === 'var(--input)', 'cascade: ticket input look token surface');
 const label = el('label', [], { ancestors: [{ tag: 'div', classes: ['field'] }] });
-check(winner(label, 'font-size').value === '13px', 'cascade: field label 13px');
+check(winner(label, 'font-size').value === '14.6px', 'cascade: field label 14.6px (v9.5)');
 
 const navBtn = el('button', ['cmd-btn'], { ancestors: [{ tag: 'nav', classes: ['cmd-strip'] }] });
 check(winner(navBtn, 'min-height').value === '44px', 'cascade: main nav 44px target (not 34px)');
@@ -192,7 +192,7 @@ check(runtime.includes('border-radius:24px') && runtime.includes('border-radius:
   'sign-in soft shapes kept');
 
 /* ---------- version + What's new ---------- */
-check(runtime.includes("window.CJ_VERSION = 'v9.4 · 26 Dec 2026'"), 'version v8');
+check(runtime.includes("window.CJ_VERSION = 'v9.5 · 26 Dec 2026'"), 'version v8');
 check(app.includes('One unified look (v8)'), "What's new v8");
 check(app.indexOf('Slim header (v8.1)') < app.indexOf('One unified look (v8)'),
   "What's new newest first");
