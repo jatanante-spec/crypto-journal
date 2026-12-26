@@ -51,8 +51,11 @@ check(app.includes('scanState&&scanState!==\'done\'') && app.includes('row.conte
   'pending evidence still withholds cue/context (verdict cannot go ready on batch price)');
 
 /* simulate applyBatchQuotes against a stale book */
-const state = { books: { BTC: { market: { price: 1, lastFetchedAt: '2026-12-20T00:00:00.000Z', scoutPeekStatus: 'success' } } } };
+const state = { settings: { coinLibrary: ['BTC'], removedCoins: {} },
+  books: { BTC: { market: { price: 1, lastFetchedAt: '2026-12-20T00:00:00.000Z', scoutPeekStatus: 'success' } } } };
 const ensureCoinBook = (t) => { state.books[t] = state.books[t] || { market: {} }; };
+const coinRemoved = () => false; /* DATA-SAFETY-1 guard stubs */
+const pairByTicker = (t) => ({ ticker: t, id: 'bitcoin' });
 const applyBatchQuotes = eval('(' + applySrc.replace('function applyBatchQuotes', 'function') + ')');
 const applied = applyBatchQuotes({ at: '2026-12-22T11:05:00.000Z', quotes: [
   { ticker: 'BTC', price: 35646, high24h: 36000, low24h: 35000, change24h: 1.0, source: 'CoinGecko batch' },
@@ -79,7 +82,7 @@ check(fastEtaText(2, [0, 5000]) === 'under a minute left at current pace', 'ETA 
 check(fastEtaText(10, [1000]) === '' && fastEtaText(0, [0, 1]) === '', 'ETA empty without pace data');
 
 /* --- version + What's new + wiring --- */
-check(runtime.includes("window.CJ_VERSION = 'v9.1 · 25 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
+check(runtime.includes("window.CJ_VERSION = 'v9.2 · 25 Dec 2026'"), 'version marker v7 · 22 Dec 2026');
 check(app.includes('22 Dec 2026 — Fast prices first (v6)'), "What's new entry for v6");
 check(pkg.scripts.test.includes('test_fast_prices.mjs'), 'npm test runs fast-prices suite');
 

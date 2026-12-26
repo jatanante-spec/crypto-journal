@@ -173,7 +173,9 @@ function coinFromRow(row) {
     name: raw.name || row.name || row.ticker,
     sample: raw.sample == null ? row.sample_price : raw.sample,
     vs: raw.vs || row.vs_currency || 'gbp',
-    favourite: raw.favourite == null ? Boolean(row.is_favourite) : Boolean(raw.favourite)
+    favourite: raw.favourite == null ? Boolean(row.is_favourite) : Boolean(raw.favourite),
+    archived: Boolean(row.is_archived) || Boolean(raw.archived),
+    removedAt: raw.removedAt || ''
   });
 }
 
@@ -256,6 +258,17 @@ export function createCryptoJournalStore(supabase, userId) {
 
   async function saveJournalState(payload) {
     if (!payload || typeof payload !== 'object') throw new Error('A state payload is required.');
+    /* DATA-SAFETY-1: local-only reset / stale writer never clobbers account copy. */
+    if (payload.localResetPending) return { ok: true, skipped: 'local-reset' };
+    const existing = throwIfError(await supabase
+      .from('user_settings')
+      .select('app_state_updated_at')
+      .eq('user_id', userId)
+      .maybeSingle(), 'Checking saved state');
+    const serverUpdatedAt = existing && existing.app_state_updated_at;
+    if (serverUpdatedAt && (!payload.updatedAt || String(payload.updatedAt) < String(serverUpdatedAt))) {
+      return { ok: false, skipped: 'stale', serverUpdatedAt };
+    }
 
     const settingsResult = await supabase
       .from('user_settings')
@@ -295,7 +308,19 @@ export function createCryptoJournalStore(supabase, userId) {
     for (const coin of seed) rowsByTicker.set(String(coin.ticker || '').toUpperCase(), coin);
     for (const operation of operations) rowsByTicker.set(String(operation.ticker || '').toUpperCase(), operation);
 
-    const pending = Array.from(rowsByTicker.values()).filter((coin) => coin && coin.ticker);
+    let pending = Array.from(rowsByTicker.values()).filter((coin) => coin && coin.ticker);
+    const operationTickers = new Set(operations.map((coin) => String(coin.ticker || '').toUpperCase()));
+    if (pending.some((coin) => !operationTickers.has(String(coin.ticker).toUpperCase()))) {
+      const existing = throwIfError(await supabase
+        .from('coin_library')
+        .select('ticker,is_archived')
+        .eq('user_id', userId), 'Checking coin library') || [];
+      const archived = new Set(existing.filter((row) => row.is_archived).map((row) => String(row.ticker || '').toUpperCase()));
+      pending = pending.filter((coin) => {
+        const ticker = String(coin.ticker).toUpperCase();
+        return operationTickers.has(ticker) || !archived.has(ticker);
+      });
+    }
     if (pending.length) {
       const result = await supabase
         .from('coin_library')
