@@ -12500,4 +12500,118 @@ body.command-strip-mode #main .srp-jump-hint{flex:0 0 auto;color:var(--muted);fo
 @keyframes scout-jump-highlight{0%{background:var(--panel-2)}100%{background:transparent}}
 body.command-strip-mode #main .triage-unified-row.scout-jump-highlight{animation:scout-jump-highlight 1.8s ease-out!important;box-shadow:inset 3px 0 0 var(--accent)!important}
 @media (prefers-reduced-motion:reduce){body.command-strip-mode #main .triage-unified-row.scout-jump-highlight{animation:none!important;background:var(--panel-2)!important}}
+
+/* TEXT-SIZE-1 (v9.5) · John's A · Subtle: readable text ~12% bigger app-wide,
+   text only. This layer sets font-size and nothing else: no padding, margin,
+   border, width, height, gap or bar thickness changes, so every coin box,
+   card, pill and progress bar keeps its exact shape; rows may grow taller
+   only from the larger words themselves. Scout was the demo screen, but the
+   same scale applies on Sizer/Journal/Market/More, dialogs and sign-in
+   (runtime) so no tab is left small. Chart/SVG labels and icon glyphs are
+   deliberately untouched: they are drawn to fixed geometry, not read as text.
+   Mobile inputs stay 16px (already the readable, no-zoom size). */
+:root{--sm-text:16.8px;--sm-secondary:14.6px;--sm-title:19px}
+body{font-size:16.8px}
+body.command-strip-mode #main{font-size:16.8px!important}
+/* Nav, command strip, money line */
+body.command-strip-mode .nav button{font-size:14.6px!important}
+body.command-strip-mode #main .cmd-strip .cmd-btn{font-size:14.6px!important}
+body.command-strip-mode #main .cmd-strip .cmd-btn .al-badge{font-size:11.2px!important}
+body.command-strip-mode #main .budget-bar,body.command-strip-mode #main .budget-bar strong,
+body.command-strip-mode #main .budget-bar .budget-sub,body.command-strip-mode #main .budget-bar b,
+body.command-strip-mode #main .budget-bar .ticket-chip,
+body.command-strip-mode #main .budget-bar .train-mini{font-size:13.4px!important}
+/* Headers and card titles */
+body.command-strip-mode #main .page-head h2,body.command-strip-mode #main .journal-mega h2,
+body.command-strip-mode #main .market-mega h2{font-size:26.9px!important}
+body.command-strip-mode #main .page-head p,body.command-strip-mode #main .journal-mega-meta{font-size:14.6px!important}
+body.command-strip-mode #main .cd-header-row b{font-size:20.2px!important}
+body.command-strip-mode #main .cd-header-row small{font-size:14px!important}
+body.command-strip-mode #main .card h3,body.command-strip-mode #main .cd-card h3{font-size:15.7px!important}
+body.command-strip-mode .cd-dialog-head h2,body.command-strip-mode .trend-dialog h2,
+body.command-strip-mode #quick-switch-title{font-size:22.4px!important}
+body.command-strip-mode #main .conf-modal-header h3{font-size:19px!important}
+/* Controls, labels, tables, secondary text */
+body.command-strip-mode #main .btn{font-size:15.7px!important}
+body.command-strip-mode #main summary{font-size:15.7px!important}
+body.command-strip-mode #main .cd-tabs button,body.command-strip-mode #main .sec-pill,
+body.command-strip-mode #main .triage-tab-pill,body.command-strip-mode #main .horizon-pill{font-size:14.6px!important}
+body.command-strip-mode #main .field label{font-size:14.6px!important}
+body.command-strip-mode #main .field input,body.command-strip-mode #main .field select,
+body.command-strip-mode #main input,body.command-strip-mode #main select,
+body.command-strip-mode #main textarea{font-size:16.8px!important}
+@media(max-width:760px){
+  body.command-strip-mode #main .field input,body.command-strip-mode #main .field select,
+  body.command-strip-mode #main input,body.command-strip-mode #main select,
+  body.command-strip-mode #main textarea{font-size:16px!important}
+}
+body.command-strip-mode #main .muted,body.command-strip-mode #main .cd-small,
+body.command-strip-mode #main .coin-hint{font-size:14.6px!important}
+body.command-strip-mode #main .stat label,body.command-strip-mode #main .result span{font-size:14px!important}
+body.command-strip-mode #main .stat b,body.command-strip-mode #main .result strong{font-size:17.9px!important}
+body.command-strip-mode #main table{font-size:14.6px!important}
+body.command-strip-mode #main th{font-size:12.3px!important}
+body.command-strip-mode #main .trust-banner{font-size:14.6px!important}
+body.command-strip-mode #main .insight-panel b{font-size:16.8px!important}
+body.command-strip-mode #main .insight-lesson,body.command-strip-mode #main .insight-backup{font-size:15.7px!important}
+body.command-strip-mode #main .insight-bar-count{font-size:15.7px!important}
+body.command-strip-mode #main .insight-bar-label{font-size:14px!important}
+body.command-strip-mode #main .market-hybrid-title,body.command-strip-mode #main .weekly-panel-title,
+body.command-strip-mode #main .deriv-title,body.command-strip-mode #main .mfe-title,
+body.command-strip-mode #main .setup-score-title,body.command-strip-mode #main .prediction-widget-title{font-size:16.8px!important}
+body.command-strip-mode #main .market-hybrid-summary,body.command-strip-mode #main .market-hybrid-fold{font-size:14px!important}
+body.command-strip-mode #main .market-tab,body.command-strip-mode #main .market-hybrid-tab{font-size:14.6px!important}
+body.command-strip-mode #main .deriv-metric-label,body.command-strip-mode #main .mfe-metric-label,
+body.command-strip-mode #main .prediction-signal-label,body.command-strip-mode #main .accuracy-label,
+body.command-strip-mode #main .deriv-signal-label,body.command-strip-mode #main .ma-summary-label,
+body.command-strip-mode #main .conf-impact-label,body.command-strip-mode #main .target-ref-line{font-size:14px!important}
+body.command-strip-mode #main .deriv-metric-sub,body.command-strip-mode #main .mfe-metric-sub,
+body.command-strip-mode #main .accuracy-sub,body.command-strip-mode #main .deriv-signal-sub{font-size:14px!important}
+body.command-strip-mode #main .ma-detail-value{font-size:14px!important}
+body.command-strip-mode #main .market-climate-head h2{font-size:22.4px!important}
+body.command-strip-mode #main .market-climate-head p,
+body.command-strip-mode #main .market-climate-subtitle{font-size:14.6px!important}
+body.command-strip-mode #main .manual-sec p,body.command-strip-mode #main .manual-sec li{font-size:15.7px!important}
+body.command-strip-mode #main .updates-entry p,body.command-strip-mode #main .updates-screen li{font-size:14.6px!important}
+body.command-strip-mode #main .updates-screen .update-when{font-size:13.4px!important}
+/* Scout: header, status line, alert/settings line, health bar */
+body.command-strip-mode #main .triage-compact-page .scout-minimal-header .triage-whisper-c-title{font-size:15.7px!important}
+body.command-strip-mode #main .scout-minimal-header .scout-minimal-count{font-size:11.2px!important}
+body.command-strip-mode #main .triage-compact-page .scout-minimal-header #triage-search{font-size:13.4px!important}
+body.command-strip-mode #main .scout-menu-summary{font-size:11.2px!important}
+body.command-strip-mode #main #scout-refresh-progress-host button.srp-line{font-size:14.6px!important}
+body.command-strip-mode #main .srp-chevron{font-size:13.4px!important}
+body.command-strip-mode #main #scout-refresh-progress-host .srp-expanded button{font-size:14.6px!important}
+body.command-strip-mode #main #scout-refresh-progress-host .srp-expanded .srp-option{font-size:14.6px!important}
+body.command-strip-mode #main .srp-expanded .srp-detail{font-size:14px!important}
+body.command-strip-mode #main .srp-expanded strong{font-size:14.6px!important}
+body.command-strip-mode #main .srp-expanded small{font-size:13.4px!important}
+body.command-strip-mode #main .al-row,body.command-strip-mode #main .al-tk,
+body.command-strip-mode #main .scout-watch-sum{font-size:12.9px!important}
+body.command-strip-mode #main .al-car{font-size:11.2px!important}
+body.command-strip-mode #main .scout-alert{font-size:14.6px!important}
+body.command-strip-mode #main .scout-alert small{font-size:12.9px!important}
+body.command-strip-mode #main .pf-health-bar{font-size:11.2px!important}
+body.command-strip-mode #main .pf-market-status,body.command-strip-mode #main .pf-gate-blocker{font-size:10.1px!important}
+body.command-strip-mode #main .triage-compact-page #triage-result-count{font-size:9px!important}
+body.command-strip-mode #main .triage-footnote{font-size:11.2px!important}
+/* Scout coin rows: the demo screen, same boxes/borders/bars */
+body.command-strip-mode #main .scout-unified-minimal .su-toggle .uc-coin{font-size:15.7px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-toggle .uc-price{font-size:13.4px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-toggle .uc-chg{font-size:11.2px!important}
+body.command-strip-mode #main #triage-rows .scout-unified-minimal button.su-verdict{font-size:10.1px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-caret{font-size:13.4px!important}
+body.command-strip-mode #main #triage-rows .scout-unified-minimal button.su-reason-button{font-size:11.2px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-reason{font-size:11.2px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-badges{font-size:10.1px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-badges>*{font-size:10.1px!important}
+body.command-strip-mode #main #triage-rows .scout-unified-minimal .su-badges button{font-size:10.1px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-badges .conf-lbl{font-size:10.1px!important}
+body.command-strip-mode #main #triage-rows .scout-unified-minimal button.sbr-chip{font-size:10.1px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-status{font-size:10.1px!important}
+body.command-strip-mode #main .scout-unified-minimal .uni-why,
+body.command-strip-mode #main .scout-unified-minimal .uni-why p{font-size:11.2px!important}
+body.command-strip-mode #main .scout-unified-minimal .su-context .uc-l3{font-size:11.2px!important}
+body.command-strip-mode #main .scout-unified-minimal .triage-ledger-actions button{font-size:12.3px!important}
+body.command-strip-mode #main #triage-rows .scout-unified-minimal button.su-refresh-retry{font-size:10.1px!important}
 </style>
