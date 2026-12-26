@@ -298,6 +298,7 @@
   try{coinHadLocal=!!localStorage.getItem(KEY);}catch(e){}
   var page = readLastPrimaryPage();
   var editingId = null;
+  var editingSnapshot = null; /* DATA-SAFETY-1: pre-edit copy so Cancel truly reverts */
   var fixingId = null;
   var busy = false;
   var fetchSeq = 0;
@@ -417,9 +418,52 @@
     return out;
   }
 
+  /* DATA-SAFETY-1 (v9.2): a removed Scout coin leaves a dated record sync
+     respects, like trade/plan tombstones. Re-adding writes a newer
+     removed:false record, so the newest record wins across devices. */
+  function normaliseRemovedCoins(raw) {
+    var out = {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+    Object.keys(raw).slice(-500).forEach(function (key) {
+      var ticker = String(key || "").toUpperCase().slice(0, 12);
+      var value = raw[key];
+      if (!ticker || !value || typeof value !== "object") return;
+      out[ticker] = {
+        at: String(value.at || "").slice(0, 40),
+        removed: value.removed !== false,
+        id: String(value.id || "").toLowerCase().slice(0, 60),
+        name: String(value.name || ticker).slice(0, 80),
+        sample: Number(value.sample) > 0 ? Number(value.sample) : 1
+      };
+    });
+    return out;
+  }
+  function mergeRemovedCoins(a, b) {
+    var out = normaliseRemovedCoins(a), right = normaliseRemovedCoins(b);
+    Object.keys(right).forEach(function (ticker) {
+      var left = out[ticker];
+      if (!left || String(right[ticker].at || "") >= String(left.at || "")) out[ticker] = right[ticker];
+    });
+    return out;
+  }
+  function coinRemoved(settings, ticker) {
+    var rec = normaliseRemovedCoins(settings && settings.removedCoins)[String(ticker || "").toUpperCase()];
+    return !!(rec && rec.removed);
+  }
+  function writeRemovedCoin(settings, pair, removed) {
+    if (!settings || !pair || !pair.ticker) return;
+    settings.removedCoins = normaliseRemovedCoins(settings.removedCoins);
+    settings.removedCoins[String(pair.ticker).toUpperCase()] = {
+      at: new Date().toISOString(), removed: !!removed,
+      id: String(pair.id || "").toLowerCase(), name: pair.name || pair.ticker,
+      sample: Number(pair.sample) > 0 ? Number(pair.sample) : 1
+    };
+  }
+
   function normalizeWatchlist(settings) {
     settings = settings || {};
     if (!Array.isArray(settings.customCoins)) settings.customCoins = [];
+    settings.removedCoins = normaliseRemovedCoins(settings.removedCoins);
     var known = {};
     allPairsList(settings).forEach(function (p) { known[p.ticker] = p; });
 
@@ -429,7 +473,7 @@
     var t;
     function pushLib(tick) {
       tick = String(tick || "").toUpperCase();
-      if (known[tick] && lib.indexOf(tick) < 0) lib.push(tick);
+      if (known[tick] && !coinRemoved(settings, tick) && lib.indexOf(tick) < 0) lib.push(tick);
     }
     if (libRaw) {
       for (i = 0; i < libRaw.length; i++) pushLib(libRaw[i]);
@@ -442,13 +486,17 @@
         if (settings.customCoins[i] && settings.customCoins[i].ticker) pushLib(settings.customCoins[i].ticker);
       }
     }
-    if (!lib.length) pushLib("SOL");
+    if (!lib.length) {
+      var fallback = ["SOL", "ETH", "BTC", "XRP", "ADA", "LINK"].filter(function (t) { return !coinRemoved(settings, t); })[0] ||
+        Object.keys(known).filter(function (t) { return !coinRemoved(settings, t); })[0];
+      if (fallback) pushLib(fallback);
+    }
 
     var raw = Array.isArray(settings.watchlist) ? settings.watchlist : ["SOL", "ETH", "BTC"];
     var out = [];
     for (i = 0; i < raw.length; i++) {
       t = String(raw[i] || "").toUpperCase();
-      if (known[t] && out.indexOf(t) < 0) {
+      if (known[t] && !coinRemoved(settings, t) && out.indexOf(t) < 0) {
         out.push(t);
         pushLib(t);
       }
@@ -549,9 +597,9 @@
     normalizeWatchlist(settings);
     var set = {};
     // Saved library entries and favourites are lightweight; books are created on open/Peek.
-    if (settings.coinTicker) set[String(settings.coinTicker).toUpperCase()] = 1;
+    if (settings.coinTicker && !coinRemoved(settings, settings.coinTicker)) set[String(settings.coinTicker).toUpperCase()] = 1;
     if (books) {
-      Object.keys(books).forEach(function (t) { set[String(t).toUpperCase()] = 1; });
+      Object.keys(books).forEach(function (t) { if (!coinRemoved(settings, t)) set[String(t).toUpperCase()] = 1; });
     }
     return Object.keys(set);
   }
@@ -589,8 +637,10 @@
 
   function upsertCustomCoin(pair) {
     if (!pair || !pair.ticker) return;
-    normalizeWatchlist(state.settings);
     var ticker = String(pair.ticker).toUpperCase();
+    var wasRemoved = coinRemoved(state.settings, ticker);
+    if (wasRemoved) writeRemovedCoin(state.settings, pair, false);
+    normalizeWatchlist(state.settings);
     var coinWasSaved=state.settings.coinLibrary.indexOf(ticker)>=0;
     var coinOld=allPairsList(state.settings).filter(function(c){return c.ticker===ticker;})[0];
     var coinMetaChanged=coinOld&&(coinOld.id!==pair.id||(pair.name&&coinOld.name!==pair.name));
@@ -624,7 +674,7 @@
       }
     }
     if (state.settings.coinLibrary.indexOf(ticker) < 0) state.settings.coinLibrary.push(ticker);
-    if(!coinWasSaved||coinMetaChanged)recordCoinChange(pair);
+    if(!coinWasSaved||coinMetaChanged||wasRemoved)recordCoinChange(pair, undefined, {archived:false});
   }
 
   function openWatchlist(mode) {
@@ -722,57 +772,94 @@
       drainScoutPeekQueue();
       return;
     }
+    if (coinRemoved(state.settings, want) || state.settings.coinLibrary.indexOf(want) < 0) {
+      if (triageJob && Object.prototype.hasOwnProperty.call(triageJob.items, want)) triageJob.items[want] = 'cancelled';
+      drainScoutPeekQueue();
+      return;
+    }
     var pair = pairByTicker(want);
     ensureCoinBook(want);
-    scoutPeekStarted[want]={startedAt:new Date().toISOString(),beforeFetchedAt:state.books[pair.ticker].market.lastFetchedAt||''};
+    scoutPeekStarted[want]={startedAt:new Date().toISOString(),beforeFetchedAt:state.books[pair.ticker].market.lastFetchedAt||'',beforeStatus:state.books[pair.ticker].market.scoutPeekStatus||''};
     state.books[pair.ticker].market.scoutPeekStatus='pending';
     state.books[pair.ticker].market.scoutPeekStatusAt=new Date().toISOString();
     scoutPeekInflight[want] = true;
     if(triageJob&&Object.prototype.hasOwnProperty.call(triageJob.items,want))triageJob.items[want]='active';
     scoutSelected = want;
+    function peekDone() {
+      drainScoutPeekQueue();
+      if(!scoutPeekCount()&&!scoutPeekQueue.length)setTimeout(function(){maybeLoadMarketSnapshots(true);},0);
+    }
+    function peekRemoved() {
+      return coinRemoved(state.settings, want) || state.settings.coinLibrary.indexOf(want) < 0;
+    }
+    try {
     google.script.run
       .withSuccessHandler(function (live) {
         delete scoutPeekInflight[want];
-        if (!state.books[want]) {
-          triageJobOutcome(want,false,'Book missing');
-          drainScoutPeekQueue();
-          return;
-        }
-        var peekMeta=scoutPeekStarted[want]||{},book=state.books[want];
-        applyPeekToBook(want, live);
-        var verified=verifyScoutPeek(live,book,peekMeta.beforeFetchedAt);
-        delete scoutPeekStarted[want];delete scoutPeekRetryCounts[want];
-        if(!verified.ok){book.market.scoutPeekStatus='failed';book.market.scoutPeekStatusAt=new Date().toISOString();}
-        triageJobOutcome(want,verified.ok,verified.reason);
-        if(verified.ok)scoutAlertCheck(want);   // SCOUT-ALERT-1
-        if(verified.ok){tdCheck(want);scoutAlertPaint();}   // TIDE-WATCH-1
-        if(verified.ok)nsAfterPeek();   // NOSTOP-ABCD-1 B+D
-        var cl = scoutClimateFromBook(book);
-        var left = scoutPeekCount() + scoutPeekQueue.length;
-        watchlistToast = want + " · " + (verified.ok ? "updated and verified" : "update not verified") +
-          (cl ? " · " + cl.bias : "") + (left ? " · " + left + " Peek left" : "");
-        save();
-        syncWatchlistUi();
-
-        drainScoutPeekQueue();
-        if(!scoutPeekCount()&&!scoutPeekQueue.length)setTimeout(function(){maybeLoadMarketSnapshots(true);},0);
+        try {
+          if (peekRemoved() || !state.books[want]) {
+            /* Removed mid-refresh: the result must not resurrect the coin. */
+            delete state.books[want];
+            if (triageJob && Object.prototype.hasOwnProperty.call(triageJob.items, want)) triageJob.items[want] = 'cancelled';
+            delete scoutPeekStarted[want];
+            return;
+          }
+          var peekMeta=scoutPeekStarted[want]||{},book=state.books[want];
+          /* DATA-SAFETY-1: verify the payload BEFORE applying/stamping it.
+             An empty response keeps the last good evidence and timestamps. */
+          var verified=verifyScoutPeek(live,book,peekMeta.beforeFetchedAt);
+          if (verified.ok) {
+            applyPeekToBook(want, live);
+          } else {
+            book.market.scoutPeekStatus = peekMeta.beforeFetchedAt ? (peekMeta.beforeStatus || 'success') : 'failed';
+            book.market.scoutPeekStatusAt=new Date().toISOString();
+          }
+          delete scoutPeekStarted[want];delete scoutPeekRetryCounts[want];
+          triageJobOutcome(want,verified.ok,verified.reason);
+          if(verified.ok)scoutAlertCheck(want);
+          if(verified.ok){tdCheck(want);scoutAlertPaint();}
+          if(verified.ok)nsAfterPeek();
+          var cl = scoutClimateFromBook(book);
+          var left = scoutPeekCount() + scoutPeekQueue.length;
+          watchlistToast = want + " · " + (verified.ok ? "updated and verified" : "update not verified — last good evidence kept") +
+            (cl ? " · " + cl.bias : "") + (left ? " · " + left + " Peek left" : "");
+          save();
+          syncWatchlistUi();
+        } finally { peekDone(); }
       })
       .withFailureHandler(function (err) {
         delete scoutPeekInflight[want];
-        ensureCoinBook(want);
-        state.books[want].market.scoutPeekStatus='failed';
-        state.books[want].market.scoutPeekStatusAt=new Date().toISOString();
-        var errorText=err&&err.message?err.message:String(err||'');
-        if(retryRateLimitedScout(want,errorText))return;
-        var left = scoutPeekCount() + scoutPeekQueue.length;
-        triageJobOutcome(want,false,errorText);
-        watchlistToast = "Peek " + want + " failed: " + errorText +
-          (left ? " · " + left + " left" : "");
-        syncWatchlistUi();
-        drainScoutPeekQueue();
-        if(!scoutPeekCount()&&!scoutPeekQueue.length)setTimeout(function(){maybeLoadMarketSnapshots(true);},0);
+        try {
+          var errorText=err&&err.message?err.message:String(err||'');
+          if (peekRemoved()) {
+            delete state.books[want];
+            if (triageJob && Object.prototype.hasOwnProperty.call(triageJob.items, want)) triageJob.items[want] = 'cancelled';
+            delete scoutPeekStarted[want];
+            return;
+          }
+          var peekMeta=scoutPeekStarted[want]||{};
+          if (state.books[want]) {
+            /* Failed peek keeps good evidence/timestamps; only a coin with
+               nothing good yet is marked failed. */
+            state.books[want].market.scoutPeekStatus = peekMeta.beforeFetchedAt ? (peekMeta.beforeStatus || 'success') : 'failed';
+            state.books[want].market.scoutPeekStatusAt=new Date().toISOString();
+          }
+          delete scoutPeekStarted[want];
+          if(retryRateLimitedScout(want,errorText))return;
+          var left = scoutPeekCount() + scoutPeekQueue.length;
+          triageJobOutcome(want,false,errorText);
+          watchlistToast = "Peek " + want + " failed: " + errorText +
+            (left ? " · " + left + " left" : "");
+          syncWatchlistUi();
+        } finally { peekDone(); }
       })
       .peekLive(pair.id, pair.vs || "gbp", pair.ticker);
+    } catch (e) {
+      delete scoutPeekInflight[want];
+      delete scoutPeekStarted[want];
+      triageJobOutcome(want,false,e&&e.message?e.message:String(e));
+      peekDone();
+    }
   }
 
   /** @deprecated alias — prefer enqueueScoutPeek */
@@ -829,7 +916,7 @@
   }
 
   function runFindSearch() {
-    if ((!watchlistOpen && !window.matchMedia("(min-width: 1180px)").matches && !(page==='scout'&&typeof unifiedScoutScope!=='undefined'&&unifiedScoutScope==='find')) || watchlistMode !== "find") return;
+    if ((!watchlistOpen && !window.matchMedia("(min-width: 1180px)").matches && !(page==='scout'&&typeof unifiedScoutScope!=='undefined'&&unifiedScoutScope==='find')) || watchlistMode !== "find") { findBusy = false; return; }
     var q = String(watchlistQuery || "").trim();
     findHits = mergeFindHits([]);
     if (q.length < 2 || !canCloud()) {
@@ -842,13 +929,15 @@
     syncWatchlistUi();
     google.script.run
       .withSuccessHandler(function (rows) {
-        if (seq !== findSearchSeq || watchlistMode !== "find" || q !== String(watchlistQuery || "").trim()) return;
+        if (seq !== findSearchSeq) return;
+        if (watchlistMode !== "find" || q !== String(watchlistQuery || "").trim()) { findBusy = false; return; }
         findBusy = false;
         findHits = mergeFindHits(rows || []);
         syncWatchlistUi();
       })
       .withFailureHandler(function (err) {
-        if (seq !== findSearchSeq || watchlistMode !== "find" || q !== String(watchlistQuery || "").trim()) return;
+        if (seq !== findSearchSeq) return;
+        if (watchlistMode !== "find" || q !== String(watchlistQuery || "").trim()) { findBusy = false; return; }
         findBusy = false;
         watchlistToast = "Find search failed — local seed only. " +
           (err && err.message ? err.message : String(err || ""));
@@ -1018,41 +1107,46 @@
   function applyPeekToBook(ticker, live) {
     var pair = ensureCoinBook(ticker);
     var book = state.books[pair.ticker];
-    if (live && live.market) {
+    /* DATA-SAFETY-1: only fields the response actually carries replace the
+       last good evidence. Absent hourly/closes/ATR never clear what we had,
+       and nothing is stamped fresh unless the payload was usable. */
+    var usable = verifyScoutPeek(live, book, book.market.lastFetchedAt || '').ok;
+    if (!usable) return false;
+    if (live && live.market && Number(live.market.price) > 0) {
       Object.assign(book.market, live.market, {
         lastFetchedAt: new Date().toISOString(),
         source: live.source || live.market.source || "Peek"
       });
-    } else if (live && live.price != null) {
+    } else if (live && Number(live.price) > 0) {
       Object.assign(book.market, live, { lastFetchedAt: new Date().toISOString(), source: "Peek" });
+    } else {
+      book.market.lastFetchedAt = new Date().toISOString();
+      book.market.source = (live && live.source) || book.market.source || "Peek";
     }
-    book.market.hourlyOhlc = live && live.market && Array.isArray(live.market.hourlyOhlc) ? live.market.hourlyOhlc.slice(-168) : [];
-    book.market.hourTrendSupport = live && live.market ? live.market.hourTrendSupport || null : null;
-    book.market.swing4h = live && live.market && live.market.swing4h ? live.market.swing4h : null;   // SWING-1
+    if (live && live.market && Array.isArray(live.market.hourlyOhlc) && live.market.hourlyOhlc.length) {
+      book.market.hourlyOhlc = live.market.hourlyOhlc.slice(-168);
+    }
+    if (live && live.market && live.market.hourTrendSupport) book.market.hourTrendSupport = live.market.hourTrendSupport;
+    if (live && live.market && live.market.swing4h) book.market.swing4h = live.market.swing4h;
     var closes = live && live.closes ? live.closes : [];
     if (closes.length) {
       var norm = normalizeCloses(closes);
-      if (norm.length >= 14) { book.closes = norm; book.market.dailyMeta = live.dailyMeta || null; }
+      if (norm.length >= 14) { book.closes = norm; if (live.dailyMeta) book.market.dailyMeta = live.dailyMeta; }
     }
-    if (book.market.atrDataVersion !== 2) book.market.atr14 = 0;
-    book.market.atrDataVersion = live && live.atrDataVersion === 2 ? 2 : 0;
-    book.market.atrHourly = live && live.atrDataVersion === 2 ? Number(live.atrHourly) || 0 : 0;
-    book.market.hourlyFeed = live && live.market ? live.market.hourlyFeed || null : null;
-    if (!(live && live.hourly && live.hourly.length >= 15)) {
-      book.hourly = []; book.hourlyVolumes = []; book.hourlyAts = [];
+    if (live && live.atrDataVersion === 2) {
+      book.market.atrDataVersion = 2;
+      book.market.atr14 = Number(live.atr14) || book.market.atr14 || 0;
+      book.market.atrHourly = Number(live.atrHourly) || 0;
     }
+    if (live && live.market && live.market.hourlyFeed) book.market.hourlyFeed = live.market.hourlyFeed;
     if (live && live.hourly && live.hourly.length >= 15) {
       book.hourly = live.hourly.slice(-168);
-      book.hourlyVolumes = (live.hourlyVolumes && live.hourlyVolumes.length)
-        ? live.hourlyVolumes.slice(-168)
-        : [];
-      book.hourlyAts = (live.hourlyAts && live.hourlyAts.length)
-        ? live.hourlyAts.slice(-168)
-        : [];
+      if (live.hourlyVolumes && live.hourlyVolumes.length) book.hourlyVolumes = live.hourlyVolumes.slice(-168);
+      if (live.hourlyAts && live.hourlyAts.length) book.hourlyAts = live.hourlyAts.slice(-168);
     }
     book.market.scoutPeekStatus='success';
     book.market.scoutPeekStatusAt=new Date().toISOString();
-    book.market.evidenceAt=book.market.lastFetchedAt; /* SERVER-CACHE-1: phone evidence time, so older snapshots cannot overwrite it */
+    book.market.evidenceAt=book.market.lastFetchedAt;
     if (pair.ticker === state.settings.coinTicker) {
       state.market = Object.assign({}, book.market);
       state.closes = book.closes.slice();
@@ -1060,11 +1154,17 @@
       state.hourlyVolumes = (book.hourlyVolumes || []).slice();
       state.hourlyAts = (book.hourlyAts || []).slice();
     }
+    return true;
   }
 
   function verifyScoutPeek(live,book,beforeFetchedAt){
-    var payload=live&&typeof live==='object'?live:null,market=payload&&payload.market&&typeof payload.market==='object'?payload.market:payload||{},price=Number(market.price!=null?market.price:payload&&payload.price),hasQuote=price>0,hasCloses=!!(payload&&Array.isArray(payload.closes)&&payload.closes.length>=14),hasHourly=!!(payload&&Array.isArray(payload.hourly)&&payload.hourly.length>=15),after=book&&book.market&&book.market.lastFetchedAt||'',advanced=!!after&&after!==String(beforeFetchedAt||'');
-    if(!advanced)return {ok:false,reason:'Fetched response did not advance the coin timestamp.'};
+    var payload=live&&typeof live==='object'&&!Array.isArray(live)?live:null;
+    if(!payload)return {ok:false,reason:'Fetched response was empty.'};
+    var market=payload.market&&typeof payload.market==='object'?payload.market:payload;
+    var price=Number(market.price!=null?market.price:payload.price);
+    var hasQuote=isFinite(price)&&price>0;
+    var hasCloses=Array.isArray(payload.closes)&&payload.closes.filter(function(c){return Number(c)>0;}).length>=14;
+    var hasHourly=Array.isArray(payload.hourly)&&payload.hourly.filter(function(c){return Number(c)>0;}).length>=15;
     if(!(hasQuote||hasCloses||hasHourly))return {ok:false,reason:'Fetched response contained no usable quote or candle payload.'};
     return {ok:true,reason:'Verified fresh response and saved coin update.'};
   }
@@ -1228,6 +1328,9 @@
   function hydrateBooks(parsed, next) {
     parsed = parsed || {};
     normalizeWatchlist(next.settings);
+    if (coinRemoved(next.settings, next.settings && next.settings.coinTicker)) {
+      next.settings.coinTicker = next.settings.coinLibrary[0] || "SOL";
+    }
     var pair = pairByTicker(next.settings && next.settings.coinTicker, next.settings);
     next.settings.coinTicker = pair.ticker;
     next.settings.coinId = pair.id;
@@ -1284,6 +1387,7 @@
     activeCoinIntentAt = Date.now();
     if (current === pair.ticker) return;
     fetchSeq += 1;
+    busy = false; /* DATA-SAFETY-1: switching coin mid-fetch must not wedge Fetch */
     stashActiveBook();
     if (!state.books) state.books = defaultBooks();
     if (!state.books[pair.ticker]) state.books[pair.ticker] = sampleBook(pair);
@@ -1330,6 +1434,7 @@
         scoutTriageLayout: "glance",
         scoutTriageLayoutVersion: 3,
         scoutLocks: {},
+        removedCoins: {},
         watchlist: ["SOL", "ETH", "BTC"],
         coinLibrary: ["SOL", "ETH", "BTC", "XRP", "ADA", "LINK"],
         customCoins: []
@@ -1358,28 +1463,84 @@
     };
   }
 
-  function load() {
+  /* DATA-SAFETY-1 (v9.2): corrupted local state is quarantined, never
+     silently overwritten by the next save. The raw copy stays under its own
+     key so a backup restore / Sync now can still recover the account copy. */
+  var corruptQuarantined = false;
+  function quarantineCorruptState(raw) {
+    corruptQuarantined = true;
     try {
-      var raw = localStorage.getItem(KEY);
+      localStorage.setItem(KEY + "-quarantine-v1", JSON.stringify({
+        at: new Date().toISOString(), raw: String(raw == null ? "" : raw)
+      }));
+    } catch (e) {
+      try {
+        localStorage.setItem(KEY + "-quarantine-v1", JSON.stringify({
+          at: new Date().toISOString(), truncated: true,
+          raw: String(raw == null ? "" : raw).slice(0, 200000)
+        }));
+      } catch (e2) {}
+    }
+  }
+  function isPlainStateObject(value) {
+    return !!value && typeof value === "object" && !Array.isArray(value);
+  }
+  function hydrateParsedState(parsed) {
+    var base = defaultState();
+    var next = hydrateBooks(parsed, {
+      settings: Object.assign({}, base.settings, isPlainStateObject(parsed.settings) ? parsed.settings : {}),
+      sizer: Object.assign({}, base.sizer, isPlainStateObject(parsed.sizer) ? parsed.sizer : {}),
+      market: Object.assign({}, base.market, isPlainStateObject(parsed.market) ? parsed.market : {}),
+      trades: Array.isArray(parsed.trades) ? parsed.trades : base.trades,
+      plans: normalisePlans(parsed.plans),
+      closes: closesOk(parsed.closes) ? normalizeCloses(parsed.closes) : base.closes,
+      hourly: parsed.hourly && parsed.hourly.length ? parsed.hourly.slice() : [],
+      hourlyVolumes: parsed.hourlyVolumes && parsed.hourlyVolumes.length ? parsed.hourlyVolumes.slice() : [],
+      hourlyAts: parsed.hourlyAts && parsed.hourlyAts.length ? parsed.hourlyAts.slice() : [],
+      deleted: mergeDeleted(null, parsed.deleted),
+      deletedPlans: mergeDeletedPlans(null, parsed.deletedPlans),
+      updatedAt: parsed.updatedAt || null
+    });
+    if (parsed.localResetPending) next.localResetPending = true;
+    return next;
+  }
+  /* Backup JSON (More > Backup JSON) finally has a restore path. Validate
+     before touching anything: a trades-only export or a random file is
+     refused with the current journal untouched. */
+  function parseBackupText(text) {
+    var parsed;
+    try { parsed = JSON.parse(String(text || "")); }
+    catch (e) { return { ok: false, error: "That file is not valid JSON. Nothing was changed." }; }
+    if (isPlainStateObject(parsed) && isPlainStateObject(parsed.state)) parsed = parsed.state;
+    if (!isPlainStateObject(parsed)) return { ok: false, error: "That is not a Crypto Journal backup. Nothing was changed." };
+    if (!isPlainStateObject(parsed.settings) || !Array.isArray(parsed.trades)) {
+      return { ok: false, error: "That backup has no settings/trades. Use Backup JSON from More, not a trades export. Nothing was changed." };
+    }
+    if (parsed.plans != null && !Array.isArray(parsed.plans)) {
+      return { ok: false, error: "That backup has damaged plans. Nothing was changed." };
+    }
+    var badTrade = parsed.trades.some(function (t) { return !isPlainStateObject(t) || !t.id; });
+    if (badTrade) return { ok: false, error: "That backup has a trade with no id. Nothing was changed." };
+    return { ok: true, parsed: parsed, trades: parsed.trades.length, plans: normalisePlans(parsed.plans).length };
+  }
+  function load() {
+    var raw = null;
+    try {
+      raw = localStorage.getItem(KEY);
       if (!raw) return defaultState();
       var parsed = JSON.parse(raw);
-      var base = defaultState();
-      return hydrateBooks(parsed, {
-        settings: Object.assign({}, base.settings, parsed.settings || {}),
-        sizer: Object.assign({}, base.sizer, parsed.sizer || {}),
-        market: Object.assign({}, base.market, parsed.market || {}),
-        trades: Array.isArray(parsed.trades) ? parsed.trades : base.trades,
-        plans: normalisePlans(parsed.plans),
-        closes: closesOk(parsed.closes) ? normalizeCloses(parsed.closes) : base.closes,
-        hourly: parsed.hourly && parsed.hourly.length ? parsed.hourly.slice() : [],
-        hourlyVolumes: parsed.hourlyVolumes && parsed.hourlyVolumes.length ? parsed.hourlyVolumes.slice() : [],
-        hourlyAts: parsed.hourlyAts && parsed.hourlyAts.length ? parsed.hourlyAts.slice() : [],
-        deleted: mergeDeleted(null, parsed.deleted),
-        deletedPlans: mergeDeletedPlans(null, parsed.deletedPlans),
-        updatedAt: parsed.updatedAt || null
-      });
+      if (!isPlainStateObject(parsed)) throw new Error("local state is not an object");
+      return hydrateParsedState(parsed);
     } catch (e) {
-      return defaultState();
+      var fresh = defaultState();
+      if (raw) {
+        quarantineCorruptState(raw);
+        /* Block cloud saves until Sync now/pull brings the account copy,
+           so fresh defaults cannot overwrite it before recovery. */
+        fresh.localResetPending = true;
+        fresh.updatedAt = null;
+      }
+      return fresh;
     }
   }
 
@@ -1621,7 +1782,8 @@
       hourlyAts: state.hourlyAts || [],
       books: payloadBooks(),
       deleted: deletedMap(state.deleted),
-      deletedPlans: planDeletedMap(state.deletedPlans)
+      deletedPlans: planDeletedMap(state.deletedPlans),
+      localResetPending: !!state.localResetPending
     };
   }
 
@@ -1635,14 +1797,16 @@
     catch(e){throw new Error('Coin sync storage could not be read. Export your local data before resetting storage.');}
   }
   function persistCoinOutbox(box){localStorage.setItem(coinSyncKey,JSON.stringify(box));}
-  function coinRecord(pair,favourite){
+  function coinRecord(pair,favourite,opts){
     var c={ticker:pair.ticker,id:pair.id,name:pair.name||pair.ticker,sample:pair.sample,vs:'gbp'};
-    if(typeof favourite==='boolean')c.favourite=favourite;return c;
+    if(typeof favourite==='boolean')c.favourite=favourite;
+    if(opts&&typeof opts.archived==='boolean'){c.archived=opts.archived;c.removedAt=new Date().toISOString();}
+    return c;
   }
-  function recordCoinChange(pair,favourite) {
+  function recordCoinChange(pair,favourite,opts) {
     if(coinSyncApplying||!pair)return;
     try {
-      var box=readCoinOutbox(),op=coinRecord(pair,favourite);
+      var box=readCoinOutbox(),op=coinRecord(pair,favourite,opts);
       op.token=Date.now().toString(36)+'_'+Math.random().toString(36).slice(2)+'_'+Math.random().toString(36).slice(2);
       box.pending.push(op);persistCoinOutbox(box);coinSyncStatus='Coins: changes saved locally · pending sync';
       clearTimeout(coinSyncTimer);coinSyncTimer=setTimeout(syncCoinsNow,350);
@@ -1655,11 +1819,19 @@
       var box=readCoinOutbox(),map={};
       snapshot.coins.forEach(function(c){map[c.ticker]=Object.assign({},c);});
       box.pending.forEach(function(op){var prev=map[op.ticker]||{favourite:false};map[op.ticker]=Object.assign({},prev,op);});
-      var rows=Object.keys(map).map(function(t){return map[t];});
+      /* DATA-SAFETY-1: archived rows and local tombstones are removals sync
+         respects — a removed coin must not resurrect on the next poll. */
+      Object.keys(map).forEach(function(t){
+        var row=map[t];
+        if(row.archived){writeRemovedCoin(state.settings,{ticker:t,id:row.id,name:row.name,sample:row.sample},true);if(row.removedAt)state.settings.removedCoins[t].at=String(row.removedAt).slice(0,40);}
+        else if(row.archived===false&&coinRemoved(state.settings,t))writeRemovedCoin(state.settings,{ticker:t,id:row.id,name:row.name,sample:row.sample},false);
+      });
+      var rows=Object.keys(map).map(function(t){return map[t];}).filter(function(c){return !c.archived&&!coinRemoved(state.settings,c.ticker);});
+      Object.keys(map).forEach(function(t){if(map[t].archived||coinRemoved(state.settings,t))delete state.books[t];});
       // Preserve active selection and all price books/drafts; only coin preferences change.
       state.settings.customCoins=rows.map(function(c){return {ticker:c.ticker,id:c.id,name:c.name,sample:c.sample,vs:'gbp',core:false};});
       var library=[],librarySeen={};
-      function keepLibraryTicker(ticker){ticker=String(ticker||'').toUpperCase();if(ticker&&!librarySeen[ticker]){librarySeen[ticker]=true;library.push(ticker);}}
+      function keepLibraryTicker(ticker){ticker=String(ticker||'').toUpperCase();if(ticker&&!coinRemoved(state.settings,ticker)&&!librarySeen[ticker]){librarySeen[ticker]=true;library.push(ticker);}}
       // These are the original seeded choices. Coin sync must not make a fresh
       // device appear to have only the last cloud-selected coin.
       ['SOL','ETH','BTC','XRP','ADA','LINK'].forEach(keepLibraryTicker);
@@ -1668,7 +1840,19 @@
       keepLibraryTicker(activeCoinIntent||state.settings.coinTicker);
       state.settings.coinLibrary=library;
       state.settings.watchlist=rows.filter(function(c){return c.favourite;}).map(function(c){return c.ticker;});
-      normalizeWatchlist(state.settings);if(!applyingOtherTab)localStorage.setItem(KEY,JSON.stringify(state));   /* TABS-1 */
+      normalizeWatchlist(state.settings);
+      if(coinRemoved(state.settings,state.settings.coinTicker)&&state.settings.coinLibrary.length){
+        var nextTicker=state.settings.coinLibrary[0],nextPair=pairByTicker(nextTicker);
+        state.settings.coinTicker=nextTicker;state.settings.coinId=nextPair.id;
+        if(!state.books[nextTicker])state.books[nextTicker]=sampleBook(nextPair);
+        state.market=Object.assign({},state.books[nextTicker].market);
+        state.closes=(state.books[nextTicker].closes||[]).slice();
+        state.sizer=Object.assign({},state.books[nextTicker].sizer);
+        state.hourly=(state.books[nextTicker].hourly||[]).slice();
+        state.hourlyVolumes=(state.books[nextTicker].hourlyVolumes||[]).slice();
+        state.hourlyAts=(state.books[nextTicker].hourlyAts||[]).slice();
+      }
+      if(!applyingOtherTab){try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){coinSyncStatus='Coins: local save failed · '+e.message;}}   /* TABS-1 */
       coinSyncSnapshot=snapshot;coinSyncReady=true;
     }finally{coinSyncApplying=false;}
   }
@@ -1685,6 +1869,7 @@
       seed=libraryPairs().map(function(p){return coinRecord(p,state.settings.watchlist.indexOf(p.ticker)>=0);});
     }
     coinSyncBusy=true;coinSyncLast=Date.now();coinSyncStatus='Coins: syncing with sheet…';syncWatchlistUi();
+    try {
     google.script.run.withSuccessHandler(function(result){
       coinSyncBusy=false;
       try {
@@ -1697,6 +1882,9 @@
     }).withFailureHandler(function(err){
       coinSyncBusy=false;coinSyncStatus='Coins: not synced · '+(err&&err.message?err.message:String(err))+' · Retry';syncWatchlistUi();
     }).syncCoinLibrary({catalog:COIN_CATALOG,seed:seed,operations:box.pending.slice(0,2000)});
+    } catch(e) {
+      coinSyncBusy=false;coinSyncStatus='Coins: not synced · '+e.message+' · Retry';syncWatchlistUi();
+    }
   }
 
   function tradeExitValue(t) {
@@ -1770,6 +1958,10 @@
 
   function applyRemote(remote) {
     applyingRemote = true;
+    try { applyRemoteInner(remote); }
+    finally { applyingRemote = false; }
+  }
+  function applyRemoteInner(remote) {
     var base = defaultState();
     var remoteSettings = Object.assign({}, remote.settings || {});
     if (!Array.isArray(remoteSettings.watchlist) && state.settings && Array.isArray(state.settings.watchlist)) {
@@ -1782,6 +1974,7 @@
       remoteSettings.customCoins = state.settings.customCoins.slice();
     }
     remoteSettings.scoutLocks = mergeScoutLocks(state.settings && state.settings.scoutLocks, remoteSettings.scoutLocks);
+    remoteSettings.removedCoins = mergeRemovedCoins(state.settings && state.settings.removedCoins, remoteSettings.removedCoins);
     /* NOSTOP-ABCD-1 · BUY log and plans: combine both devices by id instead of overwriting */
     var nsMl = nsMergeById(state.settings && state.settings.buyLog, remoteSettings.buyLog, 200); if (nsMl) remoteSettings.buyLog = nsMl;
     var nsMp = nsMergeById(state.settings && state.settings.nsPlans, remoteSettings.nsPlans, 40, true); if (nsMp) remoteSettings.nsPlans = nsMp;   /* PLAN-END-FIX-1: ended/sold wins */
@@ -1806,7 +1999,7 @@
     var intentTicker=activeCoinIntent?String(activeCoinIntent).toUpperCase():'';
     var storedActiveTicker=state.settings&&state.settings.coinTicker?String(state.settings.coinTicker).toUpperCase():'';
     var localActiveTicker=intentTicker||(coinHadLocal?storedActiveTicker:'');
-    var localActivePair=localActiveTicker&&allPairsList(state.settings).some(function(p){return p.ticker===localActiveTicker;})?pairByTicker(localActiveTicker,state.settings):null;
+    var localActivePair=localActiveTicker&&!coinRemoved(remoteSettings,localActiveTicker)&&allPairsList(state.settings).some(function(p){return p.ticker===localActiveTicker;})?pairByTicker(localActiveTicker,state.settings):null;
     var localActiveBook=localActivePair&&state.books?state.books[localActivePair.ticker]:null;
     var next = hydrateBooks(remoteForHydration, {
       settings: Object.assign({}, base.settings, remoteSettings),
@@ -1840,6 +2033,10 @@
     state.settings.watchlist=keepCoinSettings.watchlist;
     state.settings.coinLibrary=keepCoinSettings.coinLibrary;
     state.settings.customCoins=keepCoinSettings.customCoins;
+    state.settings.removedCoins = remoteSettings.removedCoins;
+    normalizeWatchlist(state.settings);
+    Object.keys(state.books||{}).forEach(function(t){if(coinRemoved(state.settings,t))delete state.books[t];});
+    delete state.localResetPending;
     if(activeSelectionKept){
       state.settings.coinTicker=localActivePair.ticker;
       state.settings.coinId=localActivePair.id;
@@ -1870,7 +2067,7 @@
           : new Date().toISOString())
       : next.updatedAt;
     if(coinSyncSnapshot)applyCoinSnapshot(coinSyncSnapshot);
-    if (!applyingOtherTab) localStorage.setItem(KEY, JSON.stringify(state));   /* TABS-1: writing back here woke the other tab, which wrote back too, forever */
+    if (!applyingOtherTab) { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { syncMsg = "Local save failed · " + e.message; } }   /* TABS-1 */
     draft = blankTrade(state.settings.coinTicker);
     applyingRemote = false;
     render();
@@ -1878,19 +2075,43 @@
     if (applyingOtherTab) return;   /* TABS-1: the tab that saved it also stores and uploads it */
     if (mergedScoutBooks.preserved) {
       state.updatedAt=new Date().toISOString();
-      localStorage.setItem(KEY, JSON.stringify(state));
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
     }
-    if (keptLocalClose || activeSelectionKept || mergedScoutBooks.preserved || localDeletesNeedPush) queueCloudSave();
+    var remoteTradeIds={},remotePlanIds={};
+    (remote.trades||[]).forEach(function(t){if(t&&t.id)remoteTradeIds[String(t.id)]=1;});
+    normalisePlans(remote.plans).forEach(function(pl){remotePlanIds[String(pl.id)]=1;});
+    var localRowsNeedPush = mergedTrades.some(function(t){return t&&t.id&&!remoteTradeIds[String(t.id)];}) ||
+      mergedPlans.some(function(pl){return !remotePlanIds[String(pl.id)];});
+    if (localRowsNeedPush && !applyingOtherTab) {
+      state.updatedAt = new Date().toISOString();
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+    }
+    if (keptLocalClose || activeSelectionKept || mergedScoutBooks.preserved || localDeletesNeedPush || localRowsNeedPush) queueCloudSave();
   }
 
+  function persistLocalState() {
+    try { localStorage.setItem(KEY, JSON.stringify(state)); return true; }
+    catch (e) {
+      syncOk = false;
+      syncMsg = "Local save failed (storage full?) · " + e.message + " · export a backup";
+      return false;
+    }
+  }
   function save() {
     stashActiveBook();
-    if (!applyingRemote) {
+    if (!applyingRemote && !state.localResetPending) {
       state.updatedAt = new Date().toISOString();
       pullEpoch += 1;
     }
-    localStorage.setItem(KEY, JSON.stringify(state));
-    if (!applyingRemote) queueCloudSave();
+    persistLocalState();
+    if (!applyingRemote && !state.localResetPending) queueCloudSave();
+  }
+  /* DATA-SAFETY-1: background snapshot prices are not a user edit. Persist
+     them locally WITHOUT bumping the writer timestamp or pushing the whole
+     blob, so a poll can never clobber a second device's newer copy. */
+  function saveLocalOnly() {
+    stashActiveBook();
+    persistLocalState();
   }
 
   function cloudPayloadForSave() {
@@ -1906,7 +2127,7 @@
   }
 
   function queueCloudSave() {
-    if (!canCloud()) return;
+    if (!canCloud() || state.localResetPending) return;
     clearTimeout(syncTimer);
     syncMsg = isThinState(state)&&!hasPendingPlanDeletes() ? "Saving settings…" : storeText("Saving to sheet…", "Saving to your account…");
     syncOk = false;
@@ -1914,7 +2135,7 @@
   }
 
   function flushCloudSave() {
-    if (!canCloud()) return;
+    if (!canCloud() || state.localResetPending) return;
     clearTimeout(syncTimer);
     syncTimer = null;
     syncMsg = isThinState(state)&&!hasPendingPlanDeletes() ? "Saving settings…" : storeText("Saving to sheet…", "Saving to your account…");
@@ -1922,22 +2143,51 @@
     pushCloud();
   }
 
+  var pushInFlight = false;
+  var pushAgainAfterFlight = false;
   function pushCloud() {
     clearTimeout(syncTimer);syncTimer=null;
-    if (!canCloud() || applyingRemote) return;
+    if (!canCloud() || applyingRemote || state.localResetPending) return;
+    if (pushInFlight) { pushAgainAfterFlight = true; return; }
     pullEpoch += 1;
-    google.script.run
-      .withSuccessHandler(function () {
-        syncOk = true;
-        syncMsg = "Synced across devices";
-        if (page === "journal" || page === "settings") render();
-      })
-      .withFailureHandler(function (err) {
-        syncOk = false;
-        syncMsg = err && err.message ? err.message : String(err);
-        if (page === "journal" || page === "settings") render();
-      })
-      .saveJournalState(cloudPayloadForSave());
+    pushInFlight = true;
+    var sentUpdatedAt = state.updatedAt || "";
+    function finishPush() {
+      pushInFlight = false;
+      if (pushAgainAfterFlight || (state.updatedAt && state.updatedAt > sentUpdatedAt)) {
+        pushAgainAfterFlight = false;
+        pushCloud();
+      }
+    }
+    try {
+      google.script.run
+        .withSuccessHandler(function (result) {
+          try {
+            if (result && result.skipped) {
+              syncOk = false;
+              syncMsg = "A newer copy is on your account — syncing it back before saving";
+              requestPull(true);
+            } else {
+              syncOk = true;
+              syncMsg = "Synced across devices";
+            }
+            if (page === "journal" || page === "settings") render();
+          } finally { finishPush(); }
+        })
+        .withFailureHandler(function (err) {
+          try {
+            syncOk = false;
+            syncMsg = err && err.message ? err.message : String(err);
+            if (/newer copy|stale/i.test(syncMsg)) requestPull(true);
+            if (page === "journal" || page === "settings") render();
+          } finally { finishPush(); }
+        })
+        .saveJournalState(cloudPayloadForSave());
+    } catch (e) {
+      pushInFlight = false;
+      syncOk = false;
+      syncMsg = e && e.message ? e.message : String(e);
+    }
   }
 
   function requestPull(force) {
@@ -1971,17 +2221,32 @@
     pullInFlight = true;
     lastPullAt = Date.now();
     syncMsg = "Syncing…";
+    try {
     google.script.run
       .withSuccessHandler(function (remote) {
         try {
         if (epoch !== pullEpoch) return;
         if (!remote) {
-          if (!isThinState(state)) pushCloud();
+          if (state.localResetPending) {
+            /* No account copy exists to protect; the local reset stands. */
+            delete state.localResetPending;
+            persistLocalState();
+            syncOk = true;
+            syncMsg = "No cloud copy yet";
+            if (page === "journal" || page === "settings") render();
+          } else if (!isThinState(state)) pushCloud();
           else {
             syncOk = true;
             syncMsg = "No cloud copy yet";
             if (page === "journal" || page === "settings") render();
           }
+          return;
+        }
+        if (state.localResetPending) {
+          /* Reset kept the account copy: Sync now brings it back whole. */
+          syncOk = true;
+          syncMsg = storeText("Loaded from your sheet", "Loaded from your account");
+          applyRemote(remote);
           return;
         }
         if (isThinState(state) && !isThinState(remote)) {
@@ -2035,6 +2300,11 @@
         maybeRefreshLive();
       })
       .loadJournalState();
+    } catch (e) {
+      pullInFlight = false;
+      syncOk = false;
+      syncMsg = e && e.message ? e.message : String(e);
+    }
   }
 
   function clamp(n, min, max) { return Math.min(max, Math.max(min, n)); }
@@ -11315,6 +11585,7 @@
     if (!t.units && t.entry) t.units = t.sizeGbp / t.entry;
     errorMsg = "";
     fixingId = null;
+    if (editingId === id) { editingId = null; editingSnapshot = null; }
     save();
     flushCloudSave();
     if (page === "sizer") page = "journal";
@@ -12870,8 +13141,11 @@
       '<div class="row more-tool-row">' +
         '<button class="btn" type="button" data-action="sync-now">Sync now</button>' +
         '<button class="btn" type="button" data-action="backup">Backup JSON</button>' +
+        '<button class="btn" type="button" data-action="restore-backup">Restore backup</button>' +
+        '<input id="backup-restore-file" type="file" accept="application/json,.json" hidden aria-label="Choose a Crypto Journal backup JSON file">' +
         '<button class="btn danger" type="button" data-action="reset">Reset sample data</button>' +
       "</div>" +
+      (corruptQuarantined ? '<p class="muted">Damaged local data was quarantined on this device instead of overwritten. Tap Sync now to load your account copy, or Restore backup.</p>' : "") +
       moreTagged("sheet", "Where the data lives");
   }
 
@@ -12896,8 +13170,11 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("25 Dec 2026 — Stop data loss (v9.2)",
+          "<p class=\"update-when\">Latest. Safety fixes — verdict gates and sizing unchanged.</p>" +
+          "<p><b>Reset sample data</b> now clears this device only, as it always promised: it no longer pushes defaults over your account copy, and Sync now brings the kept copy back. A <b>removed Scout coin stays removed</b> across devices and refreshes instead of resurrecting. A <b>failed or empty refresh keeps your last good evidence</b> and its real timestamp instead of stamping it fresh. Journal <b>Cancel truly cancels</b> your edits. Damaged local data is <b>quarantined</b> instead of overwritten, <b>Restore backup</b> sits beside Backup JSON in More, and a stale device can no longer overwrite a newer copy from another device.</p>", true) +
         manualSec("25 Dec 2026 — Money safety (v9.1)",
-          "<p class=\"update-when\">Latest. Sizing and journal maths — verdict gates unchanged.</p>" +
+          "<p class=\"update-when\">Previous pass. Sizing and journal maths — verdict gates unchanged.</p>" +
           "<p>Position size is now <b>capped at 100% of capital</b> and <b>fees count inside your risk</b>, so the amount at risk is what a stop-out really costs. Fee defaults match Revolut X (<b>0% buy / 0.09% sell</b>), 0/0 is allowed, negative fees are ignored. The day loss cap now counts trades by <b>close date</b>, Sell rows show P/L the right way round, profit factor and Net R are <b>after fees</b>, and Smart Insights reads your <b>newest</b> 10 trades with a small-sample warning.</p>", true) +
         manualSec("25 Dec 2026 — Indicators made true (v9)",
           "<p class=\"update-when\">Previous pass. Verdicts will change — that is the point.</p>" +
@@ -15311,6 +15588,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   }
   function retryRateLimitedScout(ticker,error){
     if(triageJob&&triageJob.stopped)return false;
+    if(coinRemoved(state.settings,ticker)||state.settings.coinLibrary.indexOf(String(ticker||'').toUpperCase())<0)return false;
     if(!/429|rate.?limit|too many requests|quota/i.test(String(error||'')))return false;
     var key=String(ticker||'').toUpperCase(),attempt=Number(scoutPeekRetryCounts[key]||0);
     if(attempt>=4)return false;
@@ -15612,18 +15890,17 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       var hourlyOk=ev&&Array.isArray(ev.hourly)&&ev.hourly.length>=15&&Array.isArray(ev.hourlyAts)&&ev.hourlyAts.length===ev.hourly.length;
       if(hourlyOk&&evidenceAt>snapshotMs(m.evidenceAt)&&evidenceAt>=snapshotMs(m.lastFetchedAt)){
         book.hourly=ev.hourly.slice(-168);
-        book.hourlyVolumes=Array.isArray(ev.hourlyVolumes)?ev.hourlyVolumes.slice(-168):[];
+        if(Array.isArray(ev.hourlyVolumes)&&ev.hourlyVolumes.length)book.hourlyVolumes=ev.hourlyVolumes.slice(-168);
         book.hourlyAts=ev.hourlyAts.slice(-168);
         if(Array.isArray(ev.closes)&&ev.closes.length>=14){
           var norm=normalizeCloses(ev.closes);
-          if(norm.length>=14){book.closes=norm;m.dailyMeta=ev.dailyMeta||null;}
+          if(norm.length>=14){book.closes=norm;if(ev.dailyMeta)m.dailyMeta=ev.dailyMeta;}
         }
-        m.hourlyOhlc=Array.isArray(ev.hourlyOhlc)?ev.hourlyOhlc.slice(-168):[];
-        m.hourTrendSupport=ev.hourTrendSupport||null;
-        m.swing4h=ev.swing4h||null;
-        m.hourlyFeed=ev.hourlyFeed||null;
-        m.atrHourly=Number(ev.atrHourly)||0;
-        m.atrDataVersion=ev.atrDataVersion===2?2:0;
+        if(Array.isArray(ev.hourlyOhlc)&&ev.hourlyOhlc.length)m.hourlyOhlc=ev.hourlyOhlc.slice(-168);
+        if(ev.hourTrendSupport)m.hourTrendSupport=ev.hourTrendSupport;
+        if(ev.swing4h)m.swing4h=ev.swing4h;
+        if(ev.hourlyFeed)m.hourlyFeed=ev.hourlyFeed;
+        if(ev.atrDataVersion===2){m.atrHourly=Number(ev.atrHourly)||0;m.atrDataVersion=2;}
         m.evidenceAt=row.evidence_at;
         m.lastFetchedAt=row.evidence_at;
         m.source=ev.source||'Server cache';
@@ -15655,7 +15932,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
           var rows=result&&Array.isArray(result.rows)?result.rows:[];
           var applied=applyMarketSnapshots(rows);
           bgSnapshots={status:rows.length?'ready':'empty',at:applied.latestQuoteAt||'',count:rows.length};
-          if(applied.applied)save();
+          if(applied.applied)saveLocalOnly(); /* poll must not bump writer time / push blob */
           if(page==='scout')triageUpdate(false);else if(applied.applied)render();
         })
         .withFailureHandler(function(err){
@@ -15671,6 +15948,12 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var atMs=Date.parse(at);
     quotes.forEach(function(q){
       var t=String(q&&q.ticker||'').toUpperCase();if(!t||!(Number(q.price)>0))return;
+      /* Removed / unsaved coins and id mismatches (custom coin reusing a
+         ticker) never get a book or a price from a late batch. */
+      if(coinRemoved(state.settings,t)||state.settings.coinLibrary.indexOf(t)<0)return;
+      var pair=pairByTicker(t);
+      if(q.id&&pair.id&&String(q.id).toLowerCase()!==String(pair.id).toLowerCase())return;
+      if(q.coinId&&pair.id&&String(q.coinId).toLowerCase()!==String(pair.id).toLowerCase())return;
       ensureCoinBook(t);var m=state.books[t].market;
       /* VISIBLE-REFRESH-1: a late batch never overwrites a fresher peek */
       var existingMs=Math.max(Date.parse(m.lastFetchedAt)||0,Date.parse(m.quoteAt)||0);
@@ -15697,7 +15980,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
           clearTimeout(guard);
           var applied=applyBatchQuotes(result);
           if(triageJob){triageJob.batchState=applied?'done':'failed';triageJob.batchCount=applied;triageJob.batchAt=new Date().toISOString();}
-          if(applied){watchlistToast='Prices updated · '+applied+' of '+list.length+' · evidence refreshing in background.';save();}
+          if(applied){watchlistToast='Prices updated · '+applied+' of '+list.length+' · evidence refreshing in background.';saveLocalOnly();}
           go();
         })
         .withFailureHandler(function(err){
@@ -16280,7 +16563,8 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       if (k === "exit") t.exit = Number(value) === 0 ? null : Number(value);
       else if (k === "entry" || k === "stop" || k === "target" || k === "sizeGbp" || k === "units") t[k] = Number(value) || 0;
       else t[k] = value;
-      save();
+      /* DATA-SAFETY-1: edits stay in memory until Done, so Cancel can truly
+         revert and a half-edit never reaches local storage or the account. */
       return;
     }
     if (bind.indexOf("settings.") === 0) {
@@ -16629,7 +16913,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         var tagged = state.trades.filter(function (x) { return x.id === editingId; })[0];
         if (tagged) tagged.setup = tagged.setup === tag ? "" : tag;
       }
-      save();
+      if (prefix !== "edit") save();
       render();
     } else if (action === "filter-setup") {
       filterSetup = btn.getAttribute("data-tag") || "";
@@ -16911,15 +17195,29 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       applyFixEntry(fixId, fixBox ? fixBox.value : "");
     } else if (action === "edit") {
       editingId = btn.getAttribute("data-id");
+      var editingTrade = state.trades.filter(function (x) { return x.id === editingId; })[0];
+      editingSnapshot = editingTrade ? JSON.parse(JSON.stringify(editingTrade)) : null;
       render();
-    } else if (action === "edit-save" || action === "edit-cancel") {
+    } else if (action === "edit-save") {
       editingId = null;
+      editingSnapshot = null;
+      save();
+      render();
+    } else if (action === "edit-cancel") {
+      /* Cancel reverts to the snapshot taken when editing started. */
+      if (editingSnapshot) {
+        var cancelIdx = state.trades.findIndex(function (x) { return x.id === editingSnapshot.id; });
+        if (cancelIdx >= 0) state.trades[cancelIdx] = JSON.parse(JSON.stringify(editingSnapshot));
+      }
+      editingId = null;
+      editingSnapshot = null;
       save();
       render();
     } else if (action === "delete") {
       var id = btn.getAttribute("data-id");
       if (!window.confirm("Delete this Journal log permanently? This removes it from the Journal and synced devices.")) return;
       state.trades = state.trades.filter(function (t) { return t.id !== id; });
+      if (editingId === id) { editingId = null; editingSnapshot = null; }
       // SYNC FIX 1: the removal is recorded as well as performed, so it is a fact the other devices can act on
       // instead of an absence they will "repair" out of the stored document.
       state.deleted = markDeleted(state.deleted, id);
@@ -16972,11 +17270,25 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     } else if (action === "backup") {
       downloadText("scalping-journal-backup.json", JSON.stringify(state, null, 2), "application/json");
       markBackupExport(); render();
+    } else if (action === "restore-backup") {
+      var restoreInput = document.getElementById("backup-restore-file");
+      if (restoreInput) restoreInput.click();
     } else if (action === "reset") {
       if (confirm(storeText("Clear trades on THIS phone or laptop only? The Google Sheet copy is kept. Tap Sync now after if you want it back.", "Clear trades on THIS phone or laptop only? Your account copy is kept. Tap Sync now after if you want it back."))) {
+        /* DATA-SAFETY-1: reset is local-only. Cancel any pending push, do
+           not stamp a new writer time, and block cloud saves until Sync now
+           brings the kept account copy back — the old code pushed defaults
+           over the account settings/legacy copy it promised to keep. */
+        clearTimeout(syncTimer); syncTimer = null;
+        pullEpoch += 1;
         state = defaultState();
+        state.localResetPending = true;
+        state.updatedAt = null;
         draft = blankTrade(state.settings.coinTicker);
-        save();
+        editingId = null; editingSnapshot = null;
+        persistLocalState();
+        syncOk = false;
+        syncMsg = storeText("Reset on this device only · sheet copy kept · tap Sync now to bring it back", "Reset on this device only · account copy kept · tap Sync now to bring it back");
         render();
       }
     }
@@ -16991,62 +17303,115 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     }
     var want = state.settings.coinTicker;
     var seq = ++fetchSeq;
-    var hadLive = !!state.market.lastFetchedAt;
-    var stillOnPlaceholder = Math.abs(Number(state.sizer.entry) - Number(state.market.price)) < 0.05;
     busy = true;
     errorMsg = "";
     render();
+    function fetchDone() {
+      /* Only the latest fetch owns busy; a coin switch already cleared it. */
+      if (seq === fetchSeq) busy = false;
+    }
+    try {
     google.script.run
       .withSuccessHandler(function (live) {
-        if (seq !== fetchSeq || state.settings.coinTicker !== want) return;
-        if (live && live.market) {
-          Object.assign(state.market, live.market, {
-            lastFetchedAt: new Date().toISOString(),
-            source: live.source || live.market.source || "CoinGecko",
-          });
-        } else if (live && live.price != null) {
-          Object.assign(state.market, live, { lastFetchedAt: new Date().toISOString() });
+        try {
+          if (seq !== fetchSeq) return;
+          if (state.settings.coinTicker !== want) return;
+          /* DATA-SAFETY-1: verify before stamping; empty/partial responses
+             keep the last good evidence and timestamps. */
+          var payload = Array.isArray(live) ? { closes: live } : live;
+          if (!verifyScoutPeek(payload, { market: state.market }, state.market.lastFetchedAt || '').ok) {
+            errorMsg = "Fetch returned no usable data — last good evidence kept.";
+            return;
+          }
+          if (payload.market && Number(payload.market.price) > 0) {
+            Object.assign(state.market, payload.market, {
+              lastFetchedAt: new Date().toISOString(),
+              source: payload.source || payload.market.source || "CoinGecko"
+            });
+          } else if (Number(payload.price) > 0) {
+            Object.assign(state.market, payload, { lastFetchedAt: new Date().toISOString() });
+          } else {
+            state.market.lastFetchedAt = new Date().toISOString();
+          }
+          if (payload.market && Array.isArray(payload.market.hourlyOhlc) && payload.market.hourlyOhlc.length) {
+            state.market.hourlyOhlc = payload.market.hourlyOhlc.slice(-168);
+          }
+          if (payload.market && payload.market.hourTrendSupport) state.market.hourTrendSupport = payload.market.hourTrendSupport;
+          if (payload.market && payload.market.swing4h) state.market.swing4h = payload.market.swing4h;
+          var closes = payload.closes || [];
+          if (closes.length) {
+            var norm = normalizeCloses(closes);
+            if (norm.length >= 14) { state.closes = norm; if (payload.dailyMeta) state.market.dailyMeta = payload.dailyMeta; }
+          }
+          if (payload.atrDataVersion === 2) {
+            state.market.atr14 = Number(payload.atr14) || state.market.atr14 || 0;
+            state.market.atrDataVersion = 2;
+            state.market.atrHourly = Number(payload.atrHourly) || 0;
+          }
+          if (payload.market && payload.market.hourlyFeed) state.market.hourlyFeed = payload.market.hourlyFeed;
+          if (payload.market && payload.market.climateCtx) state.market.climateCtx = payload.market.climateCtx;
+          if (payload.hourly && payload.hourly.length >= 15) {
+            state.hourly = payload.hourly.slice(-168);
+            if (payload.hourlyVolumes && payload.hourlyVolumes.length) state.hourlyVolumes = payload.hourlyVolumes.slice(-168);
+            if (payload.hourlyAts && payload.hourlyAts.length) state.hourlyAts = payload.hourlyAts.slice(-168);
+          }
+          state.market.evidenceAt = state.market.lastFetchedAt;
+          save();
+        } finally {
+          fetchDone();
+          render();
         }
-        state.market.hourlyOhlc = live && live.market && Array.isArray(live.market.hourlyOhlc) ? live.market.hourlyOhlc.slice(-168) : [];
-        state.market.hourTrendSupport = live && live.market ? live.market.hourTrendSupport || null : null;
-        state.market.swing4h = live && live.market && live.market.swing4h ? live.market.swing4h : null;   // SWING-1
-        var closes = live && live.closes ? live.closes : (live && live.length ? live : []);
-        if (closes.length) {
-          var norm = normalizeCloses(closes);
-          if (norm.length >= 14) { state.closes = norm; state.market.dailyMeta = live.dailyMeta || null; }
-        }
-        state.market.atr14 = live && live.atrDataVersion === 2 ? Number(live.atr14) || 0 : 0;
-        state.market.atrDataVersion = live && live.atrDataVersion === 2 ? 2 : 0;
-        state.market.atrHourly = live && live.atrDataVersion === 2 ? Number(live.atrHourly) || 0 : 0;
-        state.market.hourlyFeed = live && live.market ? live.market.hourlyFeed || null : null;
-        state.market.climateCtx = live && live.market ? live.market.climateCtx || null : null;
-        if (!(live && live.hourly && live.hourly.length >= 15)) {
-          state.hourly = []; state.hourlyVolumes = []; state.hourlyAts = [];
-        }
-        if (live && live.hourly && live.hourly.length >= 15) {
-          state.hourly = live.hourly.slice(-168);
-          state.hourlyVolumes = (live.hourlyVolumes && live.hourlyVolumes.length)
-            ? live.hourlyVolumes.slice(-168)
-            : [];
-          state.hourlyAts = (live.hourlyAts && live.hourlyAts.length)
-            ? live.hourlyAts.slice(-168)
-            : [];
-        }
-        // BP1: Fetch updates evidence only; all draft prices stay as entered.
-        busy = false;
-        save();
-        render();
       })
       .withFailureHandler(function (err) {
-        if (seq !== fetchSeq) return;
-        busy = false;
-        errorMsg = err && err.message ? err.message : String(err);
-        render();
+        try {
+          if (seq !== fetchSeq) return;
+          errorMsg = err && err.message ? err.message : String(err);
+        } finally {
+          fetchDone();
+          render();
+        }
       })
       .fetchLive(state.settings.coinId, state.settings.vsCurrency, state.settings.coinTicker);
+    } catch (e) {
+      fetchDone();
+      errorMsg = e && e.message ? e.message : String(e);
+      render();
+    }
   }
 
   document.addEventListener("change", function (e) {
+    if (e.target && e.target.id === "backup-restore-file") {
+      var file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var result = parseBackupText(reader.result);
+        if (!result.ok) { errorMsg = result.error; syncMsg = result.error; render(); return; }
+        if (!confirm("Restore this backup (" + result.trades + " trades, " + result.plans + " plans)? It replaces this device's journal and then syncs. Your current copy is kept on this device first.")) return;
+        try { localStorage.setItem(KEY + "-pre-restore-v1", JSON.stringify(state)); } catch (err) {}
+        var restored = hydrateParsedState(result.parsed);
+        /* Tombstones merge, so restoring an old backup cannot resurrect
+           trades/plans/coins deleted since it was taken. */
+        restored.deleted = mergeDeleted(state.deleted, restored.deleted);
+        restored.trades = dropDeleted(restored.trades, restored.deleted);
+        restored.deletedPlans = mergeDeletedPlans(state.deletedPlans, restored.deletedPlans);
+        restored.plans = dropDeletedPlans(restored.plans, restored.deletedPlans);
+        restored.settings.removedCoins = mergeRemovedCoins(state.settings && state.settings.removedCoins, restored.settings.removedCoins);
+        normalizeWatchlist(restored.settings);
+        delete restored.localResetPending;
+        state = restored;
+        draft = blankTrade(state.settings.coinTicker);
+        editingId = null; editingSnapshot = null;
+        errorMsg = "";
+        save();
+        syncCoinsNow();
+        render();
+      };
+      reader.onerror = function () { errorMsg = "That backup file could not be read. Nothing was changed."; render(); };
+      reader.readAsText(file);
+      return;
+    }
     var el = e.target.closest("[data-bind]");
     if (!el) return;
     var bind = el.getAttribute("data-bind");
@@ -18061,8 +18426,10 @@ function triageUnfoldHtml(r, o){
     var t = String(ticker || "").toUpperCase();
     if (!t) return;
     if (libraryPairs().length <= 1){ scoutToast("Keep at least one saved coin."); return; }
+    var pair = pairByTicker(t);
     triageRemoved = {
       ticker: t,
+      pair: pair,
       lib: state.settings.coinLibrary.slice(),
       fav: state.settings.watchlist.slice(),
       customs: JSON.parse(JSON.stringify(state.settings.customCoins || [])),
@@ -18070,15 +18437,35 @@ function triageUnfoldHtml(r, o){
       active: state.settings.coinTicker,
       activeId: state.settings.coinId
     };
+    /* DATA-SAFETY-1: removal is a recorded fact sync respects, and any
+       queued/active refresh for it is cancelled in the job counts. */
+    writeRemovedCoin(state.settings, pair, true);
+    recordCoinChange(pair, false, {archived: true});
+    scoutPeekQueue = scoutPeekQueue.filter(function(x){ return x !== t; });
+    delete scoutPeekRetryCounts[t];
+    if (triageJob && Object.prototype.hasOwnProperty.call(triageJob.items, t)) {
+      triageJob.items[t] = 'cancelled';
+      if (Array.isArray(triageJob.doneOrder)) triageJob.doneOrder = triageJob.doneOrder.filter(function(x){ return x !== t; });
+      smartQueueSave();
+    }
     state.settings.coinLibrary = state.settings.coinLibrary.filter(function(x){ return x !== t; });
     state.settings.watchlist  = state.settings.watchlist.filter(function(x){ return x !== t; });
     state.settings.customCoins = (state.settings.customCoins || []).filter(function(c){
       return String(c.ticker || "").toUpperCase() !== t; });
     delete state.books[t];
     if (state.settings.coinTicker === t){
-      var next = state.settings.coinLibrary[0], p = next ? pairByTicker(next) : null;
+      var next = state.settings.coinLibrary[0], np = next ? pairByTicker(next) : null;
       state.settings.coinTicker = next || t;
-      if (p) state.settings.coinId = p.id;
+      if (np) state.settings.coinId = np.id;
+      if (next && !state.books[next]) state.books[next] = sampleBook(np);
+      if (next && state.books[next]) {
+        state.market = Object.assign({}, state.books[next].market);
+        state.closes = (state.books[next].closes || []).slice();
+        state.sizer = Object.assign({}, state.books[next].sizer);
+        state.hourly = (state.books[next].hourly || []).slice();
+        state.hourlyVolumes = (state.books[next].hourlyVolumes || []).slice();
+        state.hourlyAts = (state.books[next].hourlyAts || []).slice();
+      }
     }
     if (triageSelected === t) triageSelected = "";
     if (triageExpanded === t) triageExpanded = "";
@@ -18089,6 +18476,9 @@ function triageUnfoldHtml(r, o){
   function scoutUndoRemove(){
     var r = triageRemoved;
     if (!r) return;
+    var pair = r.pair || pairByTicker(r.ticker);
+    writeRemovedCoin(state.settings, pair, false);
+    recordCoinChange(pair, r.fav.indexOf(r.ticker) >= 0, {archived: false});
     state.settings.coinLibrary = r.lib.slice();
     state.settings.watchlist = r.fav.slice();
     state.settings.customCoins = JSON.parse(JSON.stringify(r.customs || []));

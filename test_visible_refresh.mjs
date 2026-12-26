@@ -41,18 +41,18 @@ check(app.includes("'price fresh · '"),'pending change labelled price fresh');
 check(app.includes("row.context=Object.assign({},row.context,{ready:false"),'cue still withheld while pending (price is not evidence)');
 /* polling + queue-finish load */
 check(app.includes("setInterval(function(){if(page==='scout'&&!document.hidden&&!editingId&&!busy&&!scoutPeekCount()&&!scoutPeekQueue.length)maybeLoadMarketSnapshots(true);},60000);"),'polls snapshots 60s while Scout visible, not queueing/editing');
-check((app.match(/maybeLoadMarketSnapshots\(true\)/g)||[]).length>=3,'snapshot load on queue finish wired');
+check((app.match(/maybeLoadMarketSnapshots\(true\)/g)||[]).length>=2&&app.includes('function peekDone()'),'snapshot load on queue finish wired (shared peekDone)');
 /* batch newer-check simulation */
 const applySrc=app.match(/function applyBatchQuotes\(result\)\{[\s\S]*?\n  \}/)[0];
 check(applySrc.includes('if(!(atMs>existingMs))return;'),'batch newer-check present');
 check(!applySrc.includes('lastFetchedAt=')&&!applySrc.includes('scoutPeekStatus='),'batch still never stamps evidence');
-const state={books:{BTC:{market:{price:100,lastFetchedAt:'2026-12-22T23:50:00.000Z',quoteAt:'2026-12-22T23:50:00.000Z'}},ADA:{market:{price:1,lastFetchedAt:'2026-12-22T20:00:00.000Z'}}}};
-const ensureCoinBook=(t)=>{state.books[t]=state.books[t]||{market:{}};};
+const state={settings:{coinLibrary:['BTC','ADA'],removedCoins:{}},books:{BTC:{market:{price:100,lastFetchedAt:'2026-12-22T23:50:00.000Z',quoteAt:'2026-12-22T23:50:00.000Z'}},ADA:{market:{price:1,lastFetchedAt:'2026-12-22T20:00:00.000Z'}}}};
+const ensureCoinBook=(t)=>{state.books[t]=state.books[t]||{market:{}};};const coinRemoved=()=>false;const pairByTicker=(t)=>({ticker:t,id:t.toLowerCase()});
 const applyBatchQuotes=eval('('+applySrc.replace('function applyBatchQuotes','function')+')');
 const applied=applyBatchQuotes({at:'2026-12-22T23:45:00.000Z',quotes:[{ticker:'BTC',price:90,change24h:-1},{ticker:'ADA',price:2,change24h:3}]});
 check(applied===1&&state.books.BTC.market.price===100,'late batch does not jump fresher coin backwards');
 check(state.books.ADA.market.price===2&&state.books.ADA.market.quoteAt==='2026-12-22T23:45:00.000Z','batch still applies to stale coin');
-check(runtime.includes("window.CJ_VERSION = 'v9.1 · 25 Dec 2026'"),'version v8.5');
+check(runtime.includes("window.CJ_VERSION = 'v9.2 · 25 Dec 2026'"),'version v8.5');
 check(app.includes('Visible refresh (v8.2)')&&app.indexOf('Visible refresh (v8.2)')<app.indexOf('Slim header (v8.1)'),"What's new v8.2 newest");
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);

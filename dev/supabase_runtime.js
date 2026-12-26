@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v9.1 · 25 Dec 2026';
+  window.CJ_VERSION = 'v9.2 · 25 Dec 2026';
 
   /* UNIFY-8 · sign-in + account badge follow the chosen look. The app stores
      the look device-locally and applies body[data-color-theme] on render, but
@@ -475,7 +475,9 @@
       name: raw.name || row.name || row.ticker,
       sample: raw.sample == null ? row.sample_price : raw.sample,
       vs: raw.vs || row.vs_currency || 'gbp',
-      favourite: raw.favourite == null ? Boolean(row.is_favourite) : Boolean(raw.favourite)
+      favourite: raw.favourite == null ? Boolean(row.is_favourite) : Boolean(raw.favourite),
+      archived: Boolean(row.is_archived) || Boolean(raw.archived),
+      removedAt: raw.removedAt || ''
     });
   }
 
@@ -542,8 +544,18 @@
   async function saveJournalState(payload) {
     var userId = currentUserId();
     payload = payload || {};
-    var existingSettings = await request('/rest/v1/user_settings?select=legacy_state&user_id=' + eq(userId));
+    /* DATA-SAFETY-1 (v9.2): a local-only reset never overwrites the account
+       copy it promised to keep — settings, legacy_state and rows all stay. */
+    if (payload.localResetPending) return { ok: true, skipped: 'local-reset' };
+    var existingSettings = await request('/rest/v1/user_settings?select=legacy_state,app_state_updated_at&user_id=' + eq(userId));
     var existingLegacy = existingSettings && existingSettings[0] ? objectOrEmpty(existingSettings[0].legacy_state) : {};
+    /* Whole-blob guard: a stale writer (older updatedAt than the server, or
+       no timestamp at all) must not clobber a second device's newer copy.
+       The client pulls, merges by id, and re-pushes with a fresh time. */
+    var serverUpdatedAt = existingSettings && existingSettings[0] ? existingSettings[0].app_state_updated_at : null;
+    if (serverUpdatedAt && (!payload.updatedAt || String(payload.updatedAt) < String(serverUpdatedAt))) {
+      return { ok: false, skipped: 'stale', serverUpdatedAt: serverUpdatedAt };
+    }
     // Trade tombstones must be merged server-side. A stale tab/device must
     // never be able to write an empty deleted map and resurrect a Journal row.
     var deletedTrades = mergeDeletedTrades(existingLegacy.deleted, payload.deleted);
@@ -617,6 +629,25 @@
     arrayOrEmpty(requestPayload.seed).forEach(function (coin) { byTicker[String(coin.ticker || '').toUpperCase()] = coin; });
     arrayOrEmpty(requestPayload.operations).forEach(function (coin) { byTicker[String(coin.ticker || '').toUpperCase()] = coin; });
     var pending = Object.keys(byTicker).map(function (ticker) { return byTicker[ticker]; }).filter(function (coin) { return coin && coin.ticker; });
+
+    /* DATA-SAFETY-1: a fresh device seeding its library must not un-archive
+       a coin another device removed. Explicit operations (add/remove) win;
+       seed-only rows that are archived on the server are dropped. */
+    var operationTickers = {};
+    arrayOrEmpty(requestPayload.operations).forEach(function (coin) {
+      if (coin && coin.ticker) operationTickers[String(coin.ticker).toUpperCase()] = true;
+    });
+    if (pending.some(function (coin) { return !operationTickers[String(coin.ticker).toUpperCase()]; })) {
+      var existingRows = await request('/rest/v1/coin_library?select=ticker,is_archived&user_id=' + eq(userId));
+      var archivedOnServer = {};
+      arrayOrEmpty(existingRows).forEach(function (row) {
+        if (row && row.is_archived) archivedOnServer[String(row.ticker || '').toUpperCase()] = true;
+      });
+      pending = pending.filter(function (coin) {
+        var ticker = String(coin.ticker).toUpperCase();
+        return operationTickers[ticker] || !archivedOnServer[ticker];
+      });
+    }
 
     if (pending.length) {
       await request('/rest/v1/coin_library?on_conflict=user_id,ticker', {
