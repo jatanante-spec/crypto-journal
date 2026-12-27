@@ -12810,4 +12810,24 @@ body.command-strip-mode #main .market-screen .climate-story-evidence>summary{min
 body.command-strip-mode #main .market-screen .market-climate-actions{margin:4px 0 0!important;padding:4px 0 0!important;gap:8px!important}
 body.command-strip-mode #main .market-screen .market-climate-actions .btn{min-height:28px!important;padding:3px 10px!important;font-size:11px!important}
 body.command-strip-mode #main .market-screen .market-climate-actions>span{font-size:10px!important}
+
+/* CLIMATE-COLOUR-INSIDE-1 (v20): expanded Climate detail colour-coded
+   like Market stat expansions. High specificity + !important so older
+   muted drawer/panel/data rules cannot grey it out (v16 lesson). */
+body.command-strip-mode #main .market-screen .cc-g{color:var(--green)!important;font-weight:700!important}
+body.command-strip-mode #main .market-screen .cc-r{color:var(--red)!important;font-weight:700!important}
+body.command-strip-mode #main .market-screen .cc-a{color:var(--yellow)!important;font-weight:700!important}
+body.command-strip-mode #main .market-screen .cc-m{color:var(--muted)!important;font-weight:700!important}
+body.command-strip-mode #main .market-screen .climate-panel-body .cc-prose,
+body.command-strip-mode #main .market-screen .climate-pn-drawer .cc-prose,
+body.command-strip-mode #main .market-screen .climate-pn-drawer .climate-pn-detail{color:var(--text)!important}
+body.command-strip-mode #main .market-screen .market-climate-data{border-left:2px solid var(--line)!important}
+body.command-strip-mode #main .market-screen .market-climate-data.cc-cell-good{border-left-color:var(--green)!important}
+body.command-strip-mode #main .market-screen .market-climate-data.cc-cell-bad{border-left-color:var(--red)!important}
+body.command-strip-mode #main .market-screen .market-climate-data.cc-cell-mid{border-left-color:var(--yellow)!important}
+body.command-strip-mode #main .market-screen .market-climate-data b{color:var(--text)!important}
+body.command-strip-mode #main .market-screen .climate-boundary,
+body.command-strip-mode #main .market-screen .market-climate-footnote,
+body.command-strip-mode #main .market-screen .climate-pn-legend{color:var(--muted)!important}
+body.command-strip-mode #main .market-screen .climate-chip b{color:var(--text)!important}
 </style>

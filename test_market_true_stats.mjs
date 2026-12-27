@@ -31,6 +31,6 @@ check(app.includes('manual override')&&app.includes('Reset to fetched values'),'
 check(css.includes('.mt-g{color:var(--green)'),'colour rule green');
 check(css.includes('.climate-tone-neutral{--climate-neutral:var(--muted)}'),'no blue neutral');
 check(css.includes('.cd-volume-active'),'volume coloured by state');
-check(runtime.includes("window.CJ_VERSION = 'v19 · 27 Dec 2026'"),'version v10');
+check(runtime.includes("window.CJ_VERSION = 'v20 · 27 Dec 2026'"),'version v10');
 check(app.includes('Market true stats + colours (v10)'),'Updates entry');
 console.log(`\n${n-f}/${n} PASS`);process.exit(f?1:0);
