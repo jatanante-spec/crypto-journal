@@ -197,7 +197,11 @@ async function fetchHourlyPack(coinId, vs, ticker, skipVolumeOverlay) {
     p.feed={fx:p.fx||null,volumeSource:p.volumeSource||null,version:1,coinId:id,ticker:symbol,currency:cur,source:source,status:status,barAt:p.ats&&p.ats.length?p.ats[p.ats.length-1]:null,count:(p.closes||[]).length,retrievedAt:new Date().toISOString(),attempts:attempts.slice(),note:note};return p;
   }
   try {
-    bpKrakenAsset_(id,symbol); // Shared canonical ID/ticker allowlist before either candle provider.
+    /* CLIMATE-FILLS-1 (v19): no hard-coded allowlist gate before Yahoo —
+       Yahoo validates its own symbol in the response meta, Kraken keeps
+       its verified ID/ticker map inside fetchHourlyFromKraken_, and the
+       CoinGecko fallback is by exact coin id. Coins outside the old list
+       (e.g. OCEAN) can now get genuine hourly candles + volume. */
     const p=await fetchHourlyFromYahoo_(symbol,cur);
     if(!(p.atrHourly>0&&isFinite(p.atrHourly)))throw new Error('Hourly ATR invalid');
     if(skipVolumeOverlay){p.volumeSource={source:'Yahoo (own volume)',status:'FALLBACK',reason:'Coinbase overlay skipped on Scout peek'};}else await cpOverlayVolume_(p,symbol,cur,'Yahoo');
@@ -1068,9 +1072,13 @@ function cpOkxPositioning_(ticker) {
 /** Small summary for the climate readings; arrays stay on the server. Never rejects. */
 async function cpClimateCtx_(coinId, vs, ticker) {
   const id = String(coinId || "solana"), cur = String(vs || "gbp").toLowerCase(), sym = String(ticker || "SOL").toUpperCase();
-  const ctx = { version: 2, retrievedAt: new Date().toISOString(), volatility: null, backdrop: null, positioning: null, fearGreed: null, vsBtc: null, errors: [] };
+  const ctx = { version: 3, retrievedAt: new Date().toISOString(), volatility: null, backdrop: null, positioning: null, fearGreed: null, vsBtc: null, errors: [] };
   try {
-    try { bpKrakenAsset_(id, sym); } catch (e) { ctx.errors.push("Coin identity is not on the verified list; context skipped."); return ctx; }
+    /* CLIMATE-FILLS-1 (v19): identity is decoupled from the Kraken map.
+       Coinbase product existence (SYM-USD candles returning data) and the
+       OKX SYM-USDT-SWAP instrument are their own identity checks; a coin
+       with neither simply records that reason per reading instead of the
+       whole context being skipped for not being on a hard-coded list. */
     const r = await Promise.allSettled([
       cpCoinbaseProduct_(sym, cur, 3600, 720),
       cpCoinbaseProduct_(sym, cur, 86400, 60),
@@ -1374,7 +1382,17 @@ function cronSelectEvidence(candidates, nowMs, limit) {
   });
   function evidenceMs(c) {
     const at = c && c.evidenceAt ? Date.parse(c.evidenceAt) : NaN;
-    return isFinite(at) ? at : 0;
+    const ev = isFinite(at) ? at : 0;
+    /* CLIMATE-FILLS-1: a coin whose climate context was never backfilled
+       (or is older than its evidence) is due even if evidence is fresh,
+       so the rotation fills Climate in the background. A context that
+       was fetched and honestly came back empty still stamps retrievedAt,
+       so legitimately-unavailable coins do not loop forever. */
+    if (c && Object.prototype.hasOwnProperty.call(c, "climateAt")) {
+      const cat = c.climateAt ? Date.parse(c.climateAt) : NaN;
+      return Math.min(ev, isFinite(cat) ? cat : 0);
+    }
+    return ev;
   }
   function due(c) { return evidenceMs(c) === 0 || now - evidenceMs(c) >= CRON_EVIDENCE_DUE_MS; }
   ready.sort((a, b) => {
@@ -1497,7 +1515,7 @@ async function cronRefreshV1() {
       sbRest(env, "/coin_library?select=user_id,ticker,coin_id,vs_currency,is_favourite,is_archived&limit=5000"),
       sbRest(env, "/journal_trades?select=user_id,coin,exit_price&exit_price=is.null&limit=1000"),
       sbRest(env, "/saved_plans?select=user_id,coin,coin_id,vs_currency,status&limit=1000"),
-      sbRest(env, "/market_snapshots?select=user_id,ticker,coin_id,quote_at,evidence_at,hourly_bar_at,status,next_retry_at,closes_at:evidence->>closesAt,closes:evidence->closes,daily_meta:evidence->dailyMeta&limit=5000"),
+      sbRest(env, "/market_snapshots?select=user_id,ticker,coin_id,quote_at,evidence_at,hourly_bar_at,status,next_retry_at,closes_at:evidence->>closesAt,closes:evidence->closes,daily_meta:evidence->dailyMeta,climate_at:evidence->climateCtx->>retrievedAt&limit=5000"),
     ]);
     const universe = cronCoinUniverse({
       settingsRows: reads[0] || [], coinRows: reads[1] || [],
@@ -1563,7 +1581,7 @@ async function cronRefreshV1() {
       candidates.push({
         userId: u.userId, ticker: c.ticker, id: c.id, vs: c.vs, priority: c.priority,
         evidenceAt: snap.evidence_at || null, nextRetryAt: snap.next_retry_at || null,
-        closesAt: snap.closes_at || null, previousCloses: Array.isArray(snap.closes) ? snap.closes : null, previousDailyMeta: snap.daily_meta || null,
+        closesAt: snap.closes_at || null, climateAt: snap.climate_at || null, previousCloses: Array.isArray(snap.closes) ? snap.closes : null, previousDailyMeta: snap.daily_meta || null,
       });
     }));
     const slice = cronSelectEvidence(candidates, Date.now(), CRON_EVIDENCE_PER_RUN);
@@ -1575,6 +1593,7 @@ async function cronRefreshV1() {
         const settled = await Promise.allSettled([
           fetchHourlyPack(c.id, c.vs, c.ticker, true),
           needCloses ? fetchDailyCloses(c.id, c.vs, c.ticker) : Promise.resolve(null),
+          cpClimateCtx_(c.id, c.vs, c.ticker), /* CLIMATE-FILLS-1: backfill Climate with evidence */
         ]);
         if (settled[0].status === "rejected") throw settled[0].reason;
         const pack = settled[0].value;
@@ -1602,7 +1621,11 @@ async function cronRefreshV1() {
           hourlyFeed: pack.feed || null,
           swing4h: pack.swing4h || null,
           source: (pack.feed && pack.feed.source) || "Server cache",
+          climateCtx: settled[2] && settled[2].status === "fulfilled" ? settled[2].value : null,
         };
+        if (evidence.climateCtx && (evidence.climateCtx.volatility || evidence.climateCtx.backdrop || evidence.climateCtx.positioning)) {
+          summary.climateUpdated = (summary.climateUpdated || 0) + 1;
+        }
         await sbRest(env, "/market_snapshots?on_conflict=user_id,ticker", {
           method: "POST", prefer: "resolution=merge-duplicates,return=minimal",
           body: [{

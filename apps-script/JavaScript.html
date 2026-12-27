@@ -1562,7 +1562,7 @@
        new cells Unavailable with no fetch ever asked for. Missing fields
        count as missing context. Per-coin throttle stops a fetch loop for
        coins where a field is legitimately unavailable (e.g. BTC vs BTC). */
-    var ctxMissing = !cc || !cc.retrievedAt || !cc.positioning || !cc.fearGreed || !cc.vsBtc;
+    var ctxMissing = !cc || !cc.retrievedAt || !cc.volatility || !cc.backdrop || !cc.positioning || !cc.fearGreed || !cc.vsBtc; /* CLIMATE-FILLS-1 */
     var triedAt = climateCtxTriedAt[state.settings.coinTicker] || 0;
     var wantCtx = page === "market" && (ctxMissing || !(ccAge < REFRESH_MS)) && Date.now() - triedAt >= REFRESH_MS;
     var quoteStale = page === "market" && marketFreshness().stale;
@@ -7192,6 +7192,17 @@
     if (!x || !(x.close > 0) || !(x.ema > 0) || !(x.emaPrev > 0)) return null;
     return x.close > x.ema && x.ema > x.emaPrev ? 'up' : x.close < x.ema && x.ema < x.emaPrev ? 'down' : 'flat';
   }
+  /* CLIMATE-FILLS-1 (v19): an Unknown reading shows its recorded reason
+     (climateCtx.errors from market-data) instead of a bare Unknown. */
+  function climateUnknownReason(prefixes, fallback){
+    var ctx=(state.market&&state.market.climateCtx)||{},errs=Array.isArray(ctx.errors)?ctx.errors:[];
+    for(var i=0;i<errs.length;i++){
+      var e=String(errs[i]||'');
+      for(var j=0;j<prefixes.length;j++){ if(e.indexOf(prefixes[j])===0) return 'Unknown \u00b7 '+e; }
+    }
+    if(!ctx.retrievedAt) return 'Unknown \u00b7 climate context not fetched yet \u2014 Fetch or wait for background refresh';
+    return fallback;
+  }
   function climatePlusReadings(usable, t){
     var ctx = (state.market && state.market.climateCtx) || {}, price = Number(t.price) || 0;
     var cur = String(state.settings.vsCurrency || 'gbp').toUpperCase(), coin = String(state.settings.coinTicker || 'SOL').toUpperCase();
@@ -7208,7 +7219,7 @@
       ' typical hours of travel at this pace (moves grow roughly with the square root of time).' : '';
     out.push({id:'volatility', label:'Volatility', value:volaValue,
       tone: volaValue === 'Normal' ? 'good' : volaValue === 'Extreme' ? 'bad' : volaValue === 'Unknown' ? 'unknown' : 'mid',
-      detail: vo ? 'Hourly ATR ' + gbp(atrNow, dg) + ' \u00b7 ' + climateOrd(vo.pctl) + ' percentile of ' + days + ' days' : 'Validated hourly range data unavailable',
+      detail: vo ? 'Hourly ATR ' + gbp(atrNow, dg) + ' \u00b7 ' + climateOrd(vo.pctl) + ' percentile of ' + days + ' days' : climateUnknownReason(['Volatility:'],'Validated hourly range data unavailable'),
       prose: 'Volatility is how far price typically travels in one completed hour, compared with its own last ' + days + ' days. It says nothing about direction. Calm means a target takes longer to reach; Elevated or Extreme means ordinary noise reaches a stop more easily. The daily figure is the one to size a swing stop against.' + tgtNote,
       nums: [['Hourly ATR(14)', vo ? gbp(atrNow, dg) : 'Unknown'], ['ATR % of price', vo ? num(vo.atrPct, 2) + '%' : 'Unknown'],
         [days + '-day percentile', vo ? climateOrd(vo.pctl) : 'Unknown'], ['Typical 4 h move', vo ? '\u00b1' + gbp(atrNow * 2, dg) : 'Unknown'],
@@ -7225,7 +7236,7 @@
     var arrow = {up:'\u25B2', down:'\u25BC', flat:'\u2013'};
     out.push({id:'backdrop', label:'Backdrop', value:bdValue,
       tone: bdValue === 'Tailwind' ? 'good' : bdValue === 'Headwind' ? 'bad' : bdValue === 'Mixed' ? 'neutral' : 'unknown',
-      detail: bdValue === 'Unknown' ? 'Higher-timeframe trends unavailable' : parts.map(function(p){ return p[0] + ' ' + (climateTrendDir(p[2]) || 'unknown'); }).join(' \u00b7 '),
+      detail: bdValue === 'Unknown' ? climateUnknownReason(['Backdrop'],'Higher-timeframe trends unavailable') : parts.map(function(p){ return p[0] + ' ' + (climateTrendDir(p[2]) || 'unknown'); }).join(' \u00b7 '),
       prose: 'Backdrop checks whether the bigger picture agrees with a long: the ' + coin + ' daily and 4-hour trends' + (coin !== 'BTC' ? ' and the BTC daily trend (BTC usually leads the market)' : '') + '. Up = close above a rising 20-period EMA; down = close below a falling one; anything else is flat. Completed candles only. Mixed is common and is not a warning on its own.',
       nums: parts.map(function(p){ var d = climateTrendDir(p[2]);
         return [p[0], d ? d.toUpperCase() + ' \u00b7 ' + climateEmaText(p[2]) : 'Unknown']; }).concat([['Source', 'Coinbase candles']]),
@@ -7239,7 +7250,7 @@
     var oiTxt = po && po.oiChg24 != null && isFinite(po.oiChg24) ? climatePctStr(po.oiChg24, 1) : '';
     out.push({id:'positioning', label:'Positioning', value:poValue,
       tone: poValue === 'Balanced' ? 'neutral' : poValue === 'Unknown' ? 'unknown' : 'mid',
-      detail: po ? 'Funding ' + climatePctStr(po.funding, 3) + ' per ' + ivl + ' h' + (oiTxt ? ' \u00b7 open interest ' + oiTxt + ' in 24 h' : '') : 'Futures positioning unavailable',
+      detail: po ? 'Funding ' + climatePctStr(po.funding, 3) + ' per ' + ivl + ' h' + (oiTxt ? ' \u00b7 open interest ' + oiTxt + ' in 24 h' : '') : climateUnknownReason(['Positioning:'],'Futures positioning unavailable'),
       prose: 'Positioning shows whether futures traders are leaning one way. Very positive funding means longs are crowded and sharp flushes down are more likely; very negative means crowded shorts and squeeze risk. Rising open interest means the crowd is growing. This is the global ' + coin + '-USDT perpetual market on OKX, not your ' + cur + ' pair.',
       nums: [['Funding now', po ? climatePctStr(po.funding, 3) + ' / ' + ivl + ' h' : 'Unknown'],
         ['Average (' + (po && po.fundingN ? po.fundingN : 30) + ' periods)', po && po.fundingAvg != null ? climatePctStr(po.fundingAvg, 3) : 'Unknown'],
@@ -7295,7 +7306,7 @@
     var volRule=VOLUME_RULES[volumeRuleValue()],volSrc=volumeSourceShort();
     var participationValue=!usable||!t.volReady?'Unknown':ratio==null?'Normal':(volRule.words[volumeRuleState(ratio)]||'Normal');
     var participationTone=participationValue==='Confirming'||participationValue==='Active'?'good':participationValue==='Quiet'||participationValue==='Extreme'?'mid':participationValue==='Normal'?'neutral':'unknown';
-    var participationDetail=!usable||!t.volReady?'Validated hourly volume unavailable':ratio==null?'Volume state available · ratio unknown':(num(ratio,2)+'× recent median');
+    var participationDetail=!usable||!t.volReady?('Unknown \u00b7 '+(t.volEvidenceSay||'Validated hourly volume unavailable')):ratio==null?'Volume state available · ratio unknown':(num(ratio,2)+'× recent median');
     var participationProse='Participation tests whether activity is confirming the move. A quiet move is not automatically bearish; it is simply weaker confirmation.'+
       (participationValue==='Extreme'?' Extreme volume can mark a climax as well as strength.':'')+
       ' Hourly volume comes from '+(volSrc||'the hourly candle feed')+'; an hour without a volume figure counts as missing, never as quiet.';
@@ -13115,8 +13126,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Climate fills itself (v19)",
+          "<p class=\"update-when\">Latest. Climate readings showed <b>Unknown</b> for coins like OCEAN because context was skipped for any coin not on a hard-coded list, before any provider was asked. That gate is gone: <b>Coinbase and OKX check their own markets</b>, hourly candles/volume are no longer blocked either, and the <b>background refresh now backfills Climate</b> with evidence so it is ready before you open Market. If a reading is still Unknown it now <b>says why</b> instead of a bare Unknown. Missing is still never invented, and Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Climate compressed (v18)",
-          "<p class=\"update-when\">Latest. Market climate gets the <b>same one-page treatment</b> as the stats: header on one row, the seven readings <b>one row each</b> with a thin scale bar, tap any reading for its colour-coded detail underneath. Same readings, numbers and honesty — missing still reads Unknown, and Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
+          "<p class=\"update-when\">Previous pass. Market climate gets the <b>same one-page treatment</b> as the stats: header on one row, the seven readings <b>one row each</b> with a thin scale bar, tap any reading for its colour-coded detail underneath. Same readings, numbers and honesty — missing still reads Unknown, and Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Market compressed properly (v17)",
           "<p class=\"update-when\">Previous pass. The v16 compression <b>lost to older spacing rules</b> on the phone, so rows barely moved. v17 answers those rules directly: Market stat rows are now <b>about half the height</b>, text size unchanged. Same stats, colours and tap-to-expand detail. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Market compressed (v16)",
@@ -15965,6 +15978,11 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         out.quoteApplied++;changed=true;
       }
       var ev=row.evidence&&typeof row.evidence==='object'?row.evidence:null;
+      /* CLIMATE-FILLS-1: background-backfilled climate context merges on
+         its own retrievedAt, even when evidence itself is not newer. */
+      if(ev&&ev.climateCtx&&snapshotMs(ev.climateCtx.retrievedAt)>snapshotMs(m.climateCtx&&m.climateCtx.retrievedAt)){
+        m.climateCtx=ev.climateCtx;changed=true;
+      }
       var evidenceAt=snapshotMs(row.evidence_at);
       var hourlyOk=ev&&Array.isArray(ev.hourly)&&ev.hourly.length>=15&&Array.isArray(ev.hourlyAts)&&ev.hourlyAts.length===ev.hourly.length;
       if(hourlyOk&&evidenceAt>snapshotMs(m.evidenceAt)&&evidenceAt>=snapshotMs(m.lastFetchedAt)){
