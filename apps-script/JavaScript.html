@@ -1579,6 +1579,19 @@
       : st.msg;
     return '<div class="auto-fetch-status" role="status"><span class="' + cls + '">' + esc(text) + "</span></div>";
   }
+  /* FETCH-FALLBACK-1 (v25): fetch errors are one short line. Raw provider
+     JSON / status prefixes never reach the screen, even from an older
+     Edge Function. */
+  function cleanFetchError_(msg) {
+    var s = String(msg == null ? "" : msg).replace(/\s+/g, " ").trim();
+    s = s.replace(/^\d{3}:\s*/, "");
+    var brace = s.indexOf("{");
+    if (brace >= 0) s = s.slice(0, brace).replace(/[\s|—-]+$/, "");
+    s = s.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+    if (/429|rate limit/i.test(s) && s.length > 90) s = "Provider rate-limited — last good evidence kept.";
+    if (s.length > 180) s = s.slice(0, 177).replace(/\s+\S*$/, "") + "\u2026";
+    return s || "Fetch failed — last good evidence kept.";
+  }
   function maybeRefreshLive() {
     if(page==='scout')return;
     /* TRUE-PARALLEL-1: Market auto-fetch no longer defers to the Scout
@@ -13200,6 +13213,8 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Fetch fallbacks (v25)",
+          "<p>Coins like <b>MASK</b> no longer die when <b>CoinGecko is rate-limited</b> and <b>Yahoo has no chart</b> for them. Fetch now falls back to <b>Coinbase, then Binance, then Kraken</b> exchange markets — price, daily closes, ATR and hourly candles — with the <b>source labelled</b> beside the quote (including USD/USDT\u2192GBP conversion). Fetch errors are now <b>one short line</b> naming each provider, never raw provider JSON. No gate, verdict, sizing or fee rule changed.</p>") +
         manualSec("27 Dec 2026 — Auto-fetch status (v24)",
           "<p>Market auto-fetch is no longer silent. The top of Market now shows <b>Auto-fetching\u2026</b>, or <b>Auto-fetch failed</b> with the reason and a 60-second retry (tap Fetch to retry now), instead of an error buried below the stats and invisible retries every few seconds. <b>Switching coin inside Market</b> now triggers the same stale check as entering Market, a leftover Journal edit shows <b>Auto-fetch paused</b> instead of blocking silently, and if a Scout refresh supersedes a Fetch the screen says so. No gate, verdict, sizing or fee rule changed.</p>") +
         manualSec("27 Dec 2026 — True parallel refresh (v23)",
@@ -17486,6 +17501,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var want = state.settings.coinTicker;
     if (auto) { autoFetchAttemptAt[want] = Date.now(); setAutoFetchStatus(want, "fetching", ""); }
     function fetchFailed(msg) {
+      msg = cleanFetchError_(msg);
       errorMsg = msg;
       if (auto) setAutoFetchStatus(want, "failed", msg);
     }
