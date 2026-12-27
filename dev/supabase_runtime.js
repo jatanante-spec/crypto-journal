@@ -19,7 +19,7 @@
 
   // TRUST-1 · single source for the version marker: shown on this sign-in
   // card and read by the app (More → Updates) so they always agree.
-  window.CJ_VERSION = 'v22 · 27 Dec 2026';
+  window.CJ_VERSION = 'v23 · 27 Dec 2026';
 
   /* UNIFY-8 · sign-in + account badge follow the chosen look. The app stores
      the look device-locally and applies body[data-color-theme] on render, but
@@ -616,7 +616,8 @@
   async function callMarketFunction(operation, args) {
     var body = await request(MARKET_FUNCTION_PATH, {
       method: 'POST',
-      body: JSON.stringify({ operation: operation, args: args || [] })
+      body: JSON.stringify({ operation: operation, args: args || [] }),
+      timeoutMs: 45000 /* TRUE-PARALLEL-1: market request aborts, never hangs busy */
     });
     if (!body || !body.ok) throw new Error(apiError(body, 'Market-data function failed.'));
     return body.result;

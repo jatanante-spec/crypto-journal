@@ -3,7 +3,7 @@ const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const css=fs.readFileSync('apps-script/Styles.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 let n=0,f=0; const check=(c,m)=>{n++; if(!c){f++; console.error('FAIL',m);}};
-check(runtime.includes("window.CJ_VERSION = 'v22 · 27 Dec 2026'"),'version v17');
+check(runtime.includes("window.CJ_VERSION = 'v23 · 27 Dec 2026'"),'version v17');
 check(js.includes('Market compressed properly (v17)'),'updates entry');
 const layer=((css.split('MARKET-COMPRESSED-2')[1]||'').split('CLIMATE-COMPRESSED-1')[0]).replace(/\/\*[\s\S]*?\*\//g,'');
 check(layer.length>0,'v17 layer present');

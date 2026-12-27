@@ -56,13 +56,16 @@ h=harness({items:{ATOM:'queued',QNT:'done'},queue:['QNT','ATOM','ATOM','SOL']});
 h.watchdog();
 check(h.ctx.scoutPeekQueue.join(',')==='ATOM,SOL','array deduped, done dropped, non-job peek kept');
 
-/* guards: Stop / pause / hidden / inflight / busy never overridden */
+/* guards: Stop / pause / hidden / inflight never overridden (v23: Market busy no longer blocks) */
 for(const [name,opts] of [['stopped',{stopped:true}],['paused',{paused:true}],
-  ['hidden',{hidden:true}],['inflight',{inflight:1}],['busy',{busy:true}],
+  ['hidden',{hidden:true}],['inflight',{inflight:1}],
   ['no cloud',{cloud:false}],['wrong owner',{owner:'other'}]]){
   h=harness({items:{ATOM:'queued'},queue:[],...opts});
   check(h.watchdog()===false&&!h.ctx.drained,'watchdog respects '+name);
 }
+
+h=harness({items:{ATOM:'queued'},queue:[],busy:true});
+check(h.watchdog()===true&&h.ctx.drained===1,'v23 watchdog drains while Market Fetch busy');
 
 /* interrupted only rejoins with auto-resume on */
 h=harness({items:{ATOM:'interrupted'},queue:[],autoResume:true});
@@ -99,7 +102,7 @@ check(app.includes('var nextTicker=scoutPeekQueue.shift();')&&app.includes('try{
 check(app.includes('pair/book setup threw before inflight was'),'start setup throw recorded, queue continues');
 
 /* version + What's new */
-check(runtime.includes("window.CJ_VERSION = 'v22 · 27 Dec 2026'"),'version v9.6');
+check(runtime.includes("window.CJ_VERSION = 'v23 · 27 Dec 2026'"),'version v9.6');
 check(app.indexOf('Queue watchdog (v9.6)')>0&&
   app.indexOf('Queue watchdog (v9.6)')<app.indexOf('Bigger text, same boxes (v9.5)'),
   "What's new v9.6 newest");

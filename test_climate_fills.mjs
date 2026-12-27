@@ -3,7 +3,7 @@ let pass=0,fail=0; const check=(c,m)=>{ if(c)pass++; else {fail++; console.log('
 const edge=fs.readFileSync('supabase/functions/market-data/index.ts','utf8');
 const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
-check(runtime.includes("window.CJ_VERSION = 'v22 · 27 Dec 2026'"),'version v19');
+check(runtime.includes("window.CJ_VERSION = 'v23 · 27 Dec 2026'"),'version v19');
 check(js.includes('Climate fills itself (v19)'),'updates entry');
 // identity decoupled
 const ctxSrc=edge.slice(edge.indexOf('async function cpClimateCtx_'),edge.indexOf('function jsonResponse'));
