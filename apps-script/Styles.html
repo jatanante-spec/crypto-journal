@@ -12736,4 +12736,15 @@ body.command-strip-mode #main .sec-nav,body.command-strip-mode #main .more-filte
 .mt-exp{margin:0 0 6px 2px;padding:1px 0 1px 10px}
 .mt-def{line-height:1.4}
 .mt-src{margin:3px 0 0;line-height:1.35}
+/* MARKET-COMPRESSED-2 (v17): v16 lost the cascade. Older rules
+   body.command-strip-mode #main summary{min-height:40px!important;
+   padding:10px 12px!important} and #main .market-screen details
+   {margin:6px 0!important} out-specified the plain .mt-row rules, so
+   rows stayed ~60px on John's phone. Answer at higher specificity
+   with !important, scoped to Market stat rows only. Spacing only. */
+#main .market-screen details.mt-row{margin:0!important}
+body.command-strip-mode #main .market-screen details.mt-row{margin:0!important}
+#main .market-screen details.mt-row>summary{min-height:0!important;height:auto!important;padding:3px 2px!important;line-height:1.25!important}
+body.command-strip-mode #main .market-screen details.mt-row>summary{min-height:0!important;height:auto!important;padding:3px 2px!important;line-height:1.25!important}
+#main .market-screen .mt-sec{margin:8px 0 1px!important}
 </style>
