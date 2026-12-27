@@ -108,7 +108,7 @@ const el = (tag, classes, extra = {}) => ({ tag, classes, ...extra, ancestors: [
 
 
 const strip = el('div', ['cmd-strip']);
-check(winner(strip,'background').value==='transparent','cascade: nav no box background');
+check(winner(strip,'background').value==='var(--bg)','cascade: nav sticky bg token (v14)');
 check(winner(strip,'border-radius').value==='0','cascade: nav no box radius');
 check(winner(strip,'border-bottom').value==='1px solid var(--line)','cascade: nav hairline token');
 const tab=el('button',['cmd-btn'],{ancestors:[{tag:'div',classes:['cmd-strip']}]});
@@ -122,7 +122,7 @@ const badge=el('i',['al-badge'],{ancestors:[{tag:'div',classes:['cmd-strip']},{t
 check(winner(badge,'background').value==='transparent','cascade: count superscript no pill');
 check(winner(badge,'vertical-align').value==='super','cascade: count superscript');
 const bar=el('div',['budget-bar','OPEN']);
-check(winner(bar,'background').value==='transparent','cascade: money line transparent');
+check(winner(bar,'background').value==='var(--bg)','cascade: money line sticky bg token (v14)');
 check(winner(bar,'font-size').value==='11px','cascade: money micro-line 11px (v10)');
 check(winner(bar,'min-height').value==='0','cascade: money micro-line squeezed height (v10)');
 const strong=el('strong',[],{ancestors:[{tag:'div',classes:['budget-bar','STOP']}]});
@@ -149,7 +149,7 @@ check(!app.includes('budget-track'),'budget track removed');
 check(runtime.includes("getElementById('cj-account-slot')"),'runtime mounts account in More');
 check(runtime.includes('cj-account-signout') && runtime.includes('signOut()'),'sign out preserved');
 check(!runtime.includes('cj-account-avatar') && !runtime.includes('>CT<'),'CT circle gone');
-check(runtime.includes("window.CJ_VERSION = 'v13 · 27 Dec 2026'"),'version v8.1');
+check(runtime.includes("window.CJ_VERSION = 'v14 · 27 Dec 2026'"),'version v8.1');
 check(app.includes('Slim header (v8.1)'),"What's new v8.1");
 check(pkg.scripts.test.includes('test_slim_header.mjs'),'suite wired into npm test');
 console.log(`\n${pass} passed, ${fail} failed`);

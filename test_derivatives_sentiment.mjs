@@ -27,6 +27,6 @@ check(cells.includes('alternative.me'),'Fear & Greed attribution');
 check(cells.includes('Beta ')&&cells.includes('correlation'),'beta/corr shown');
 check(cells.includes('72 * 3600000'),'stale sentiment withheld');
 check(!cells.includes('|| 0'),'no missing->0 in cells');
-check(runtime.includes("window.CJ_VERSION = 'v13 · 27 Dec 2026'"),'version v12');
+check(runtime.includes("window.CJ_VERSION = 'v14 · 27 Dec 2026'"),'version v12');
 check(app.includes('Derivatives + sentiment (v12)'),'Updates entry');
 console.log(`\n${n-f}/${n} PASS`);process.exit(f?1:0);

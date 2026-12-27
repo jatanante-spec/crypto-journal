@@ -41,7 +41,7 @@ check(/\.cd-decision small\{font-size:12\.5px/.test(styles), 'verdict subline la
 check(styles.includes('.sizer-screen,.market-screen{gap:10px}'), 'consistent screen gap');
 
 /* ---- 5. version v3 + What's new ---- */
-check((runtime.match(/window\.CJ_VERSION = 'v13 · 27 Dec 2026'/g) || []).length === 1, 'version bumped to v4, single source');
+check((runtime.match(/window\.CJ_VERSION = 'v14 · 27 Dec 2026'/g) || []).length === 1, 'version bumped to v4, single source');
 check(app.includes('Polish (v3)'), "What's new entry for v3 present");
 check(app.indexOf('Polish (v3)') < app.indexOf('Trust & clarity (v2)'), "What's new newest first");
 check(pkg.scripts.test.includes('test_polish.mjs'), 'npm test runs polish suite');
