@@ -12699,4 +12699,11 @@ body.command-strip-mode #main .triage-compact-page .triage-layout{margin-top:2px
 .connected-truth .connected-nav{margin-left:auto;min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:11px;font-weight:700;cursor:pointer}
 .connected-manual{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:4px 0;padding:5px 8px;border:1px solid var(--yellow);border-radius:10px;background:var(--yellow-bg);color:var(--text);font-size:11px;line-height:1.35}
 .connected-manual button{min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font-size:11px;font-weight:700;cursor:pointer}
+/* MARKET-TOP-1 (v14): real sticky header stack — micro-line, tabs, alert
+   strip, then section pills below them. Heights measured in JS
+   (syncStickyRailsTop) into --cj-* vars; fallbacks only pre-JS. */
+body.command-strip-mode #main .budget-bar{position:sticky!important;top:0!important;z-index:40!important;background:var(--bg)!important}
+body.command-strip-mode #main .cmd-strip{position:sticky!important;top:var(--cj-budget-h,18px)!important;z-index:39!important;background:var(--bg)!important}
+body.command-strip-mode #main #al-strip{position:sticky!important;top:var(--cj-tabs-top,52px)!important;z-index:38!important;background:var(--bg)!important}
+body.command-strip-mode #main .sec-nav,body.command-strip-mode #main .more-filter-rail{top:var(--cj-header-h,52px);z-index:37}
 </style>

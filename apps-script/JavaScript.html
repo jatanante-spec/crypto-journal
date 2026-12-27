@@ -1533,9 +1533,18 @@
     return { kind: "live", label: label, stale: false };
   }
 
-  var climateCtxTriedAt = 0;   /* CLIMATE-PLUS-2 */
+  var climateCtxTriedAt = {};   /* MARKET-AUTOFETCH-1: per coin, not global */
+  var marketAutoFetchRetry = 0;
   function maybeRefreshLive() {
-    if(page==='scout'||scoutPeekCount()||scoutPeekQueue.length)return;
+    if(page==='scout')return;
+    if(scoutPeekCount()||scoutPeekQueue.length){
+      /* MARKET-AUTOFETCH-1: Scout queue used to silently block Market
+         auto-fetch forever. Retry shortly; the 12s timer is the backstop. */
+      if(page==='market'&&!marketAutoFetchRetry){
+        marketAutoFetchRetry=setTimeout(function(){marketAutoFetchRetry=0;maybeRefreshLive();},6000);
+      }
+      return;
+    }
     if (!canCloud() || busy || applyingRemote || editingId) return;
     var at = state.market && state.market.lastFetchedAt;
     var age = at ? Date.now() - new Date(at).getTime() : Infinity;
@@ -1548,9 +1557,17 @@
        10-minute-old context now asks for one full fetch too -- at most once every 10 minutes. */
     var cc = state.market && state.market.climateCtx;
     var ccAge = cc && cc.retrievedAt ? Date.now() - new Date(cc.retrievedAt).getTime() : Infinity;
-    var wantCtx = page === "market" && !(ccAge < REFRESH_MS) && Date.now() - climateCtxTriedAt >= REFRESH_MS;
-    if (age < need && !wantCtx) return;
-    if (wantCtx) climateCtxTriedAt = Date.now();
+    /* MARKET-AUTOFETCH-1: a fresh-looking climateCtx from before v12 (or a
+       Scout peek) can lack the derivatives/sentiment fields, leaving the
+       new cells Unavailable with no fetch ever asked for. Missing fields
+       count as missing context. Per-coin throttle stops a fetch loop for
+       coins where a field is legitimately unavailable (e.g. BTC vs BTC). */
+    var ctxMissing = !cc || !cc.retrievedAt || !cc.positioning || !cc.fearGreed || !cc.vsBtc;
+    var triedAt = climateCtxTriedAt[state.settings.coinTicker] || 0;
+    var wantCtx = page === "market" && (ctxMissing || !(ccAge < REFRESH_MS)) && Date.now() - triedAt >= REFRESH_MS;
+    var quoteStale = page === "market" && marketFreshness().stale;
+    if (age < need && !wantCtx && !quoteStale) return;
+    if (wantCtx || quoteStale) climateCtxTriedAt[state.settings.coinTicker] = Date.now();
     runLiveFetch();
   }
 
@@ -12304,7 +12321,7 @@
        Set the margin before the scroll so the offset survives even where
        scrollIntoView is unavailable. */
     var rail = document.querySelector(".sec-nav");
-    var off = rail ? (parseFloat(rail.style.top) || 34) : 34;
+    var off = rail ? (parseFloat(rail.style.top) || 52) + Math.round(rail.getBoundingClientRect().height) : 52;
     try { el.style.scrollMarginTop = (off + 10) + "px"; } catch (e) {}
     if (!el.scrollIntoView) return;
     try { el.scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -12596,6 +12613,30 @@
      nav to the top (NAV-TOP-1) makes the guard correct again, and sharing one
      measurement keeps the two rails in step. */
   function syncStickyRailsTop() {
+    /* MARKET-TOP-1 (v14): measure the REAL header John sees — money
+       micro-line + tabs + alert strip inside #main. The old code measured
+       the hidden .nav and empty #budget (both 0), so the section pills
+       stuck at the 34px fallback and overlapped the tabs on scroll. */
+    var micro = document.querySelector("#main .budget-bar"),
+        tabs = document.querySelector("#main .cmd-strip"),
+        strip = document.querySelector("#main #al-strip");
+    var h = function (el) { return el ? Math.round(el.getBoundingClientRect().height) : 0; };
+    var microH = h(micro), tabsH = h(tabs), stripH = h(strip);
+    if (microH + tabsH > 0) {
+      var headerH = microH + tabsH + stripH;
+      try {
+        var root = document.documentElement.style;
+        root.setProperty("--cj-budget-h", microH + "px");
+        root.setProperty("--cj-tabs-top", (microH + tabsH) + "px");
+        root.setProperty("--cj-header-h", headerH + "px");
+      } catch (e) {}
+      [".more-filter-rail", ".sec-nav"].forEach(function (sel) {
+        var rail = document.querySelector(sel);
+        if (rail) rail.style.top = headerH + "px";
+      });
+      try { document.documentElement.style.setProperty("--polish-sticky-top", (headerH + 48) + "px"); } catch (e) {}
+      return headerH;
+    }
     var nav = document.querySelector(".nav"), budget = document.getElementById("budget"), top = 0, navH = 0;
     if (nav) {
       navH = nav.getBoundingClientRect().height;
@@ -13043,8 +13084,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Market top + auto-fetch (v14)",
+          "<p class=\"update-when\">Latest. The <b>section pills no longer overlap the tabs</b>: the sticky offset now measures the real money line + tabs + alert strip instead of hidden elements. <b>Market auto-fetches</b> when the quote is stale/sample or the derivatives/sentiment context is missing or old — including when a Scout refresh was running first (it retries), and per coin so switching coins cannot be blocked by another coin's fetch. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Backtest + alerts (v13)",
-          "<p class=\"update-when\">Latest. Pack B: <b>core-gate backtest</b> on retained daily closes (signal at close, enter next close, hold 5 days, your fees deducted, no lookahead; hour/spot/session gates cannot be replayed so it is honestly not the full BUY), <b>MTF alignment</b> (1h / 4h / 1d trend), <b>squeeze score</b> (Bollinger width, ATR compression, volume, OI — direction not predicted), and <b>funding-z / RSI-cross alerts</b> beside the existing WAIT→BUY alert, in-app with your existing notification permission. Small samples are flagged. Context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
+          "<p class=\"update-when\">Previous pass. Pack B: <b>core-gate backtest</b> on retained daily closes (signal at close, enter next close, hold 5 days, your fees deducted, no lookahead; hour/spot/session gates cannot be replayed so it is honestly not the full BUY), <b>MTF alignment</b> (1h / 4h / 1d trend), <b>squeeze score</b> (Bollinger width, ATR compression, volume, OI — direction not predicted), and <b>funding-z / RSI-cross alerts</b> beside the existing WAIT→BUY alert, in-app with your existing notification permission. Small samples are flagged. Context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Derivatives + sentiment (v12)",
           "<p class=\"update-when\">Previous pass. Market gains a <b>derivatives + sentiment pack</b> from real free sources, every stat coloured and tappable with definition, source and age: <b>funding z-score</b> (how extreme vs its own history), <b>open interest with price</b> (new longs vs new shorts), <b>long/short crowd vs top traders</b> (OKX), <b>Fear &amp; Greed</b> (alternative.me, dated), and <b>vs BTC</b> relative strength, beta and correlation. <b>Liquidation clusters honestly show Unavailable</b> — paid sites model them and no real free source publishes them, so none are invented. Missing or stale = Unavailable, never 0. Context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Connected: Scout + Market (v11)",
