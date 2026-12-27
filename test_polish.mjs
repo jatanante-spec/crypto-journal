@@ -31,7 +31,7 @@ check(/\.polish-sticky-fetch\{margin-left:auto;min-height:44px/.test(styles), 's
 check(/@media\(min-width:1024px\)\{[^}]*max-width:920px!important/.test(styles), 'desktop >=1024 widens Sizer/Market');
 check(/@media\(min-width:1180px\)\{[^}]*max-width:1100px!important/.test(styles), 'existing 1180 breakpoint widens further');
 check(/\.cd-more\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/.test(styles), 'Sizer fold stack two-column on desktop');
-check(styles.includes('.mt-stats{display:grid;grid-template-columns:1fr 1fr'), 'Market stat grid two-column');
+check(styles.includes('.mt-stats{display:block'), 'Market stats one-page rows (v15)');
 check(styles.includes('overflow-x: clip'), 'horizontal overflow guard kept');
 
 /* ---- 4. calmer cards / secondary text ---- */
@@ -41,7 +41,7 @@ check(/\.cd-decision small\{font-size:12\.5px/.test(styles), 'verdict subline la
 check(styles.includes('.sizer-screen,.market-screen{gap:10px}'), 'consistent screen gap');
 
 /* ---- 5. version v3 + What's new ---- */
-check((runtime.match(/window\.CJ_VERSION = 'v14 · 27 Dec 2026'/g) || []).length === 1, 'version bumped to v4, single source');
+check((runtime.match(/window\.CJ_VERSION = 'v15 · 27 Dec 2026'/g) || []).length === 1, 'version bumped to v4, single source');
 check(app.includes('Polish (v3)'), "What's new entry for v3 present");
 check(app.indexOf('Polish (v3)') < app.indexOf('Trust & clarity (v2)'), "What's new newest first");
 check(pkg.scripts.test.includes('test_polish.mjs'), 'npm test runs polish suite');

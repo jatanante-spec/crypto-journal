@@ -12706,4 +12706,25 @@ body.command-strip-mode #main .budget-bar{position:sticky!important;top:0!import
 body.command-strip-mode #main .cmd-strip{position:sticky!important;top:var(--cj-budget-h,18px)!important;z-index:39!important;background:var(--bg)!important}
 body.command-strip-mode #main #al-strip{position:sticky!important;top:var(--cj-tabs-top,52px)!important;z-index:38!important;background:var(--bg)!important}
 body.command-strip-mode #main .sec-nav,body.command-strip-mode #main .more-filter-rail{top:var(--cj-header-h,52px);z-index:37}
+/* MARKET-ONEPAGE-1 (v15): Market as one page, no boxes. Stat rows with
+   thin dividers under section headings; expanded detail colour-coded.
+   Market cards/folds flattened to the page (scoped to .market-screen). */
+.mt-stats{display:block;margin:4px 0 8px}
+.mt-sec{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:16px 0 2px;font-weight:700}
+.mt-row{border-top:1px solid var(--line)}
+.mt-row summary{display:flex;align-items:center;gap:8px;padding:9px 2px;cursor:pointer;list-style:none;min-height:40px}
+.mt-row summary::-webkit-details-marker{display:none}
+.mt-lab{flex:1;min-width:0;color:var(--text);font-size:13px}
+.mt-val{font-size:14px;text-align:right;overflow-wrap:anywhere}
+.mt-chev{font-style:normal;color:var(--muted);transition:transform .15s}
+.mt-row[open] .mt-chev{transform:rotate(90deg)}
+.mt-exp{margin:0 0 10px 2px;padding:2px 0 2px 12px;border-left:2px solid var(--line)}
+.mt-exp-g,.mt-exp-pg{border-left-color:var(--green)}
+.mt-exp-r,.mt-exp-pr{border-left-color:var(--red)}
+.mt-exp-a{border-left-color:var(--yellow)}
+.mt-def{color:var(--text);font-size:12px;line-height:1.55;margin:0}
+.mt-src{color:var(--muted);font-size:11px;line-height:1.45;margin:5px 0 0;overflow-wrap:anywhere}
+.market-screen .cd-card,.market-screen .cd-fold{border:0!important;background:transparent!important;border-radius:0!important;box-shadow:none!important}
+.market-screen .cd-fold{border-top:1px solid var(--line)!important}
+.market-screen .connected-truth{border:0;background:transparent;border-radius:0;padding:5px 2px}
 </style>
