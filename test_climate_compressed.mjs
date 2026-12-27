@@ -3,7 +3,7 @@ const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const css=fs.readFileSync('apps-script/Styles.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 let n=0,f=0; const check=(c,m)=>{n++; if(!c){f++; console.error('FAIL',m);}};
-check(runtime.includes("window.CJ_VERSION = 'v18 · 27 Dec 2026'"),'version v18');
+check(runtime.includes("window.CJ_VERSION = 'v19 · 27 Dec 2026'"),'version v18');
 check(js.includes('Climate compressed (v18)'),'updates entry');
 check(css.includes('CLIMATE-COMPRESSED-1'),'layer present');
 const clean=css.replace(/\/\*[\s\S]*?\*\//g,'');
