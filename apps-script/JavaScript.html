@@ -6844,10 +6844,36 @@
      the context bar already shows it. */
   function cdHeader(f){return '<header class="cd-header"><div class="cd-header-row">'+coinSwitch(f)+'</div></header>';}
   function climateToneClass(tone){return tone==='good'?'good':tone==='bad'?'bad':tone==='mid'?'mid':'unknown';}
-  function climateDataCell(label,value){return '<div class="market-climate-data"><small>'+esc(label)+'</small><b>'+esc(value==null||value===''?'Unknown':String(value))+'</b></div>';}
+  /* CLIMATE-COLOUR-INSIDE-1 (v20): expanded Climate detail gets the same
+     colour treatment as Market stat expansions (v15). Numbers, prices,
+     thresholds and semantic words are coloured by the one rule — green
+     good/aligned, red bad/against, amber wait/mixed, muted unknown —
+     in every layout (panel drawer, tile body, story evidence), every
+     reading. Multi-part values colour part by part (UP green, DOWN red). */
+  function climateToneCls(tone){return tone==='good'?'cc-g':tone==='bad'?'cc-r':tone==='mid'?'cc-a':'cc-m';}
+  function climateColourText(text,tone){
+    var base=climateToneCls(tone),h=esc(text==null?'':String(text));
+    var span=function(cls,word){return '<span class="'+cls+'">'+word+'</span>';};
+    var rules=[
+      ['cc-a',/crowded long|crowded short|near high|hot \/ late|observation only/gi],
+      ['cc-g',/higher low|structure intact|tailwind|confirming|improving|holding|aligned|active|lower half|near low|oversold|supportive/gi],
+      ['cc-r',/headwind|weakening|cooling|invalidated|against|overbought|fragile|bearish/gi],
+      ['cc-a',/elevated|extreme|quiet|mixed|watch|stretched|upper half|balanced/gi],
+      ['cc-m',/unknown|unavailable|no data|neutral|flat|normal|calm/gi],
+      ['cc-g',/\bUP\b/g],['cc-r',/\bDOWN\b/g]
+    ];
+    rules.forEach(function(rule){h=h.replace(rule[1],function(m){return span(rule[0],m);});});
+    h=h.replace(/(?<![\w-])([£$€]?[+\-−±]?\d+(?:,\d{3})*(?:\.\d+)?(?:%|×|pp|R|h)?)(?![\w-])/g,'<b class="'+base+'">$1</b>');
+    return h;
+  }
+  function climateDataCell(label,value,tone){
+    var v=value==null||value===''?'Unknown':String(value);
+    var cls=/^(unknown|unavailable|—)$/i.test(v.trim())?'unknown':(tone||'neutral');
+    return '<div class="market-climate-data cc-cell-'+cls+'"><small>'+esc(label)+'</small><b>'+climateColourText(v,cls)+'</b></div>';
+  }
   function marketClimateReading(id,label,value,detail,tone,body){
     tone=climateToneClass(tone);
-    return '<details class="market-climate-reading climate-'+tone+'"><summary><span class="market-climate-reading-head"><span class="market-climate-reading-dot" aria-hidden="true"></span><span><small>'+esc(label)+'</small><b>'+esc(value)+'</b><em>'+esc(detail)+'</em></span></span><span class="market-climate-info" aria-hidden="true">i</span></summary><div class="market-climate-reading-body">'+body+'<p class="market-climate-boundary">Observation only · '+esc(id)+' does not change entry Gates, sizing or ticket state.</p></div></details>';
+    return '<details class="market-climate-reading climate-'+tone+'"><summary><span class="market-climate-reading-head"><span class="market-climate-reading-dot" aria-hidden="true"></span><span><small>'+esc(label)+'</small><b>'+esc(value)+'</b><em>'+esc(detail)+'</em></span></span><span class="market-climate-info" aria-hidden="true">i</span></summary><div class="market-climate-reading-body">'+body+'<p class="market-climate-boundary">'+climateColourText('Observation only · '+id+' does not change entry Gates, sizing or ticket state.',tone)+'</p></div></details>';
   }
   /* CLIMATE-LAYOUT-1 · the four independent readings can be drawn four ways, chosen from
      the More tab. Presentation only: every layout shows the same values, the same numbers
@@ -6959,13 +6985,13 @@
       return n[1] && n[1] !== 'Unknown' && n[1] !== '—' && n[1] !== 'unavailable'; }).slice(0, 2);
     if (!shown.length) return '';
     return '<span class="climate-chips">' + shown.map(function(n){
-      return '<span class="climate-chip">'+esc(n[0])+' <b>'+esc(n[1])+'</b></span>'; }).join('') + '</span>';
+      return '<span class="climate-chip">'+esc(n[0])+' <b>'+climateColourText(n[1],r.tone)+'</b></span>'; }).join('') + '</span>';
   }
   function climatePanelHtml(r){
-    return '<div class="climate-panel-body"><p>'+esc(r.prose)+'</p>' +
+    return '<div class="climate-panel-body cc-exp-'+r.tone+'"><p class="cc-prose">'+climateColourText(r.prose,r.tone)+'</p>' +
       '<div class="market-climate-data-grid">' + (r.nums || []).map(function(n){
-        return climateDataCell(n[0], n[1]); }).join('') + '</div>' +
-      '<p class="climate-boundary">Observation only · '+esc(r.label)+' does not change entry Gates, sizing or ticket state.</p></div>';
+        return climateDataCell(n[0], n[1], r.tone); }).join('') + '</div>' +
+      '<p class="climate-boundary">'+climateColourText('Observation only · '+r.label+' does not change entry Gates, sizing or ticket state.',r.tone)+'</p></div>';
   }
   function climateRingHtml(readings){
     var rad = 34, c = 2*Math.PI*rad, seg = c/Math.max(1, readings.length), gap = readings.length > 4 ? 4 : 6, dash = seg - gap;
@@ -6992,7 +7018,7 @@
       var x = l[0], tr = x <= 0 ? '0' : x >= 100 ? '-100%' : '-50%';
       return '<span style="left:'+x+'%;transform:translateX('+tr+')">'+esc(l[1])+'</span>'; }).join('') + '</span>'; }
     if (!s) return '<span class="climate-pn-scale none"><i class="climate-pn-bar"></i></span>' +
-      (big ? '<span class="climate-pn-legend">No usable data for this reading, so nothing is drawn. Missing is never shown as zero.</span>' : '');
+      (big ? '<span class="climate-pn-legend">'+climateColourText('No usable data for this reading, so nothing is drawn. Missing is never shown as zero.','unknown')+'</span>' : '');
     var pos;
     if (s.kind === 'ref'){
       pos = clampPct(50 + s.pct / 1.5 * 50);
@@ -7025,8 +7051,8 @@
       var trioCol = { up:CLIMATE_TONE_HEX.good, down:CLIMATE_TONE_HEX.bad, flat:CLIMATE_TONE_HEX.unknown };
       return '<span class="climate-pn-trio">' + s.parts.map(function(p){
           return '<i class="'+(p[1]?'':'none')+'" style="background:'+(trioCol[p[1]]||'transparent')+'"></i>'; }).join('') + '</span>' +
-        (big ? '<span class="climate-pn-trio-lab">' + s.parts.map(function(p){ return '<span>'+esc(p[0])+'</span>'; }).join('') + '</span>' +
-          '<span class="climate-pn-legend">One block per trend: green up, red down, grey flat. Shown side by side, never added up.</span>' : '');
+        (big ? '<span class="climate-pn-trio-lab">' + s.parts.map(function(p){ return '<span class="'+(p[1]==='up'?'cc-g':p[1]==='down'?'cc-r':'cc-m')+'">'+esc(p[0])+'</span>'; }).join('') + '</span>' +
+          '<span class="climate-pn-legend">'+climateColourText('One block per trend: green up, red down, grey flat. Shown side by side, never added up.','neutral')+'</span>' : '');
     } else {
       pos = clampPct(s.v);
       h = zone(0,25) + zone(75,100) + tick(50);
@@ -7035,7 +7061,7 @@
     }
     return '<span class="climate-pn-scale"><i class="climate-pn-bar"></i>' + h +
       '<i class="climate-pn-dot" style="left:'+pos.toFixed(1)+'%"></i></span>' +
-      (big ? ends + '<span class="climate-pn-legend">'+esc(legend)+'</span>' : '');
+      (big ? ends + '<span class="climate-pn-legend">'+climateColourText(legend,'neutral')+'</span>' : '');
   }
   function climatePanelLayoutHtml(readings, barLabel){
     var open = climatePanelOpen, counts = {}, order = ['good','neutral','mid','bad','unknown'];
@@ -7051,9 +7077,9 @@
           '<span class="climate-pn-key'+(r.key?'':' muted')+'">'+esc(r.key||'\u2014')+'</span></div>' +
         '<div class="climate-pn-drawer climate-tone-'+r.tone+'" id="climate-pn-d-'+r.id+'" role="region" aria-label="'+esc(r.label)+' details"'+(on?'':' hidden')+'>' +
           '<div class="climate-pn-drawer-a"><h4>'+esc(r.label)+' <b class="climate-val">'+esc(r.value)+' \u00b7 '+esc(word)+'</b></h4>' +
-          '<p class="climate-pn-detail">'+esc(r.detail)+'</p><p>'+esc(r.prose)+'</p><div class="climate-pn-big">'+climateScaleHtml(r, true)+'</div></div>' +
-          '<div class="climate-pn-drawer-b"><div class="market-climate-data-grid">'+(r.nums||[]).map(function(n){ return climateDataCell(n[0], n[1]); }).join('')+'</div>' +
-          '<p class="climate-boundary">Observation only \u00b7 '+esc(r.label)+' does not change entry Gates, sizing or ticket state.</p></div></div>';
+          '<p class="climate-pn-detail">'+climateColourText(r.detail,r.tone)+'</p><p class="cc-prose">'+climateColourText(r.prose,r.tone)+'</p><div class="climate-pn-big">'+climateScaleHtml(r, true)+'</div></div>' +
+          '<div class="climate-pn-drawer-b"><div class="market-climate-data-grid">'+(r.nums||[]).map(function(n){ return climateDataCell(n[0], n[1], r.tone); }).join('')+'</div>' +
+          '<p class="climate-boundary">'+climateColourText('Observation only \u00b7 '+r.label+' does not change entry Gates, sizing or ticket state.',r.tone)+'</p></div></div>';
     }).join('');
     return '<div class="climate-layout climate-layout-panel"><div class="climate-pn">' +
       '<div class="climate-pn-grid">'+cells+'</div>' +
@@ -7096,7 +7122,7 @@
         head = '<span class="climate-bar-row"><small class="climate-label">'+esc(r.label)+'</small>' +
           '<b class="climate-val">'+esc(r.value)+'</b>' +
           '<em>'+esc((r.nums && r.nums[0] && r.nums[0][1]) || '—')+'</em></span>' +
-          '<span class="climate-bar-track">'+climateBar(r)+'<small>'+esc(r.detail)+'</small></span>';
+          '<span class="climate-bar-track">'+climateBar(r)+ '<small>'+climateColourText(r.detail,r.tone)+'</small></span>';
       } else if (layout === 'rail'){
         head = climateRowTop(r) + climateRail(r) + climateChips(r);
       } else if (layout === 'diverging'){
@@ -7123,11 +7149,11 @@
       } else if (layout === 'hero'){
         head = viz + '<small class="climate-label">'+esc(r.label)+'</small>' +
           '<b class="climate-val">'+esc(r.value)+'</b>' +
-          '<span class="climate-det">'+esc(r.detail)+'</span>' + climateChips(r);
+           '<span class="climate-det">'+climateColourText(r.detail,r.tone)+'</span>' + climateChips(r);
       } else {
         head = '<span class="climate-top">'+viz+'<span class="climate-id"><small class="climate-label">'+
           esc(r.label)+'</small><b class="climate-val">'+esc(r.value)+'</b></span></span>' +
-          '<span class="climate-det">'+esc(r.detail)+'</span>' + climateChips(r);
+           '<span class="climate-det">'+climateColourText(r.detail,r.tone)+'</span>' + climateChips(r);
       }
       return '<details class="'+cls+'"><summary><span class="climate-sum">'+head+
         '<i class="climate-chev" aria-hidden="true">&#8250;</i></span></summary>' +
@@ -7294,13 +7320,13 @@
     var structureDetail=!usable?'Hourly evidence unavailable':invalid?'Completed close below reference':c.hl?'Higher low / structure intact':'No confirmed higher low';
     var structureProse=invalid?'The completed price broke the latest confirmed reference. The reference is informational, not a stop order.':c.hl?'The latest confirmed higher low is being retained as context. It needs completed-hour evidence; it does not unlock a ticket.':'No confirmed higher low is available in the validated window.';
     var structureNums=[['Last close',lastClose?priceGbp(lastClose):'Unknown'],['Reference',ref],['Observed',barLabel]];
-    var structureBody='<p>'+esc(structureProse)+'</p><div class="market-climate-data-grid">'+climateDataCell('Last close',lastClose?priceGbp(lastClose):'Unknown')+climateDataCell('Reference',ref)+climateDataCell('Observed',barLabel)+'</div>';
+    var structureBody='<p>'+esc(structureProse)+'</p><div class="market-climate-data-grid">'+climateDataCell('Last close',lastClose?priceGbp(lastClose):'Unknown',invalid?'bad':c.hl?'good':'mid')+climateDataCell('Reference',ref,'neutral')+climateDataCell('Observed',barLabel,'neutral')+'</div>';
     var momentumValue=!usable||t.hourRsi==null?'Unknown':t.hourRsi>=70?'Hot / late':t.hourRsi<=30?'Stretched':t.hourTrend==='DOWN'?'Cooling':t.hourTrend==='UP'?'Improving':'Mixed';
     var momentumTone=momentumValue==='Improving'?'good':momentumValue==='Cooling'||momentumValue==='Hot / late'||momentumValue==='Stretched'?'mid':momentumValue==='Mixed'?'neutral':'unknown';
     var momentumDetail=!usable||t.hourRsi==null?'Validated hourly RSI unavailable':(t.hourTrend||'mixed')+' · RSI '+num(t.hourRsi,1);
     var momentumProse='Momentum is descriptive here. RSI and hourly direction are not stand-alone triggers and do not override the existing verdict.';
     var momentumNums=[['Hourly RSI',t.hourRsi==null?'Unknown':num(t.hourRsi,1)],['Hourly direction',t.hourTrend||'Unknown'],['EMA20',ema?priceGbp(ema):'Unknown']];
-    var momentumBody='<p>Momentum is descriptive here. RSI and hourly direction are not stand-alone triggers and do not override the existing verdict.</p><div class="market-climate-data-grid">'+climateDataCell('Hourly RSI',t.hourRsi==null?'Unknown':num(t.hourRsi,1))+climateDataCell('Hourly direction',t.hourTrend||'Unknown')+climateDataCell('EMA20',ema?priceGbp(ema):'Unknown')+'</div>';
+    var momentumBody='<p class="cc-prose">'+climateColourText('Momentum is descriptive here. RSI and hourly direction are not stand-alone triggers and do not override the existing verdict.',momentumTone)+'</p><div class="market-climate-data-grid">'+climateDataCell('Hourly RSI',t.hourRsi==null?'Unknown':num(t.hourRsi,1),momentumTone)+climateDataCell('Hourly direction',t.hourTrend||'Unknown',momentumTone)+climateDataCell('EMA20',ema?priceGbp(ema):'Unknown','neutral')+'</div>';
     var ratio=t.volRatio!=null&&isFinite(Number(t.volRatio))?Number(t.volRatio):null;
     // CLIMATE-PLUS-1 · same rule and same words as the Evidence read (More > Look > Volume rule).
     var volRule=VOLUME_RULES[volumeRuleValue()],volSrc=volumeSourceShort();
@@ -7312,14 +7338,14 @@
       ' Hourly volume comes from '+(volSrc||'the hourly candle feed')+'; an hour without a volume figure counts as missing, never as quiet.';
     var participationNums=[['State',t.volEvidenceLabel||t.volState||'Unknown'],['Ratio',ratio==null?'Unknown':num(ratio,2)+'× median'],['Bar',t.volBarAt?crSpan(t.volBarAt):'Unknown'],
       ['Source',volSrc||'Candle feed'],['Volume rule',volRule.short]];
-    var participationBody='<p>Participation tests whether activity is confirming the move. A quiet move is not automatically bearish; it is simply weaker confirmation.</p><div class="market-climate-data-grid">'+climateDataCell('State',t.volEvidenceLabel||t.volState||'Unknown')+climateDataCell('Ratio',ratio==null?'Unknown':num(ratio,1)+'× median')+climateDataCell('Bar',t.volBarAt?crSpan(t.volBarAt):'Unknown')+'</div>';
+    var participationBody='<p class="cc-prose">'+climateColourText('Participation tests whether activity is confirming the move. A quiet move is not automatically bearish; it is simply weaker confirmation.',participationTone)+'</p><div class="market-climate-data-grid">'+climateDataCell('State',t.volEvidenceLabel||t.volState||'Unknown',participationTone)+climateDataCell('Ratio',ratio==null?'Unknown':num(ratio,1)+'× median',participationTone)+climateDataCell('Bar',t.volBarAt?crSpan(t.volBarAt):'Unknown','neutral')+'</div>';
     var rangeKnown=Number(t.high)>Number(t.low)&&Number(t.price)>0;
     var locationValue=!usable||!rangeKnown?'Unknown':t.nearHigh?'Near high':t.nearLow?'Near low':t.locPct<50?'Lower half':'Upper half';
     var locationTone=locationValue==='Lower half'||locationValue==='Near low'?'good':locationValue==='Near high'?'mid':locationValue==='Upper half'?'neutral':'unknown';
     var locationDetail=!usable||!rangeKnown?'Provider day range unavailable':(num(t.locPct,1)+'% of provider day range');
     var locationProse='Location tells us where price sits inside the observed provider range. It is context, not a buy-the-dip instruction or a forecast.';
     var locationNums=[['Price',t.price?priceGbp(t.price):'Unknown'],['Range',rangeKnown?priceGbp(t.low)+' – '+priceGbp(t.high):'Unknown'],['Position',rangeKnown?num(t.locPct,1)+'%':'Unknown']];
-    var locationBody='<p>Location tells us where price sits inside the observed provider range. It is context, not a buy-the-dip instruction or a forecast.</p><div class="market-climate-data-grid">'+climateDataCell('Price',t.price?priceGbp(t.price):'Unknown')+climateDataCell('Range',rangeKnown?priceGbp(t.low)+' – '+priceGbp(t.high):'Unknown')+climateDataCell('Position',rangeKnown?num(t.locPct,1)+'%':'Unknown')+'</div>';
+    var locationBody='<p class="cc-prose">'+climateColourText('Location tells us where price sits inside the observed provider range. It is context, not a buy-the-dip instruction or a forecast.',locationTone)+'</p><div class="market-climate-data-grid">'+climateDataCell('Price',t.price?priceGbp(t.price):'Unknown',locationTone)+climateDataCell('Range',rangeKnown?priceGbp(t.low)+' – '+priceGbp(t.high):'Unknown','neutral')+climateDataCell('Position',rangeKnown?num(t.locPct,1)+'%':'Unknown',locationTone)+'</div>';
     /* CLIMATE-LAYOUT-1 · the four readings as data. Every layout draws from this same
        array, so switching layout cannot change a value, a number or a boundary. */
     var climateReadings=[
@@ -7344,7 +7370,7 @@
     var methodObserved=invalid?'Completed close broke the latest structure reference.':c.hl?'A higher low and completed close are retained as hourly observations.':'The current validated hourly series does not establish a confirmed turn.';
     var methodInterpreted=invalid?'The earlier watch is invalidated; no new continuation confirmation exists.':c1==='Watch invalidated'?'The continuation watch is invalidated; no new entry is inferred.':c1||'No continuation conclusion is available.';
     var methodPractical=invalid?'Re-observe the next completed hour. Do not promote this layer into a new plan.':'Use the climate as context, then read the existing Gates and ticket independently.';
-    return '<section class="market-climate climate-'+tone+'" aria-labelledby="market-climate-title"><header class="market-climate-head"><div><small class="market-climate-kicker">Coin climate · observation layer</small><h2 id="market-climate-title">Market climate</h2><p>'+esc(fresh.label||'Freshness unavailable')+' · '+esc(String(f.coin||state.settings.coinTicker).toUpperCase())+' / '+esc(String(state.settings.vsCurrency||'gbp').toUpperCase())+'</p></div><span class="market-climate-status climate-'+tone+'"><i></i>'+esc((status==='UNKNOWN'?'Unavailable':status)+' · '+statusWord)+'</span></header><p class="market-climate-subtitle">'+esc(subtitle)+'</p><div class="market-climate-track" aria-label="Climate continuum">'+trackHtml+'</div><div class="market-climate-readout"><b>What the data says</b><span>'+esc(readout)+'</span></div><div class="market-climate-meta"><span>Completed hour · '+esc(barLabel)+'</span><span>Freshness · '+esc(fresh.label||'unknown')+'</span><span>T1 / C1 · observation only</span></div><div class="market-climate-glance"><div class="market-climate-glance-head"><h3>'+esc(readingsTitle)+'</h3><small>No magic composite · inspect each dimension</small></div>'+marketClimateLayoutHtml(climateReadings,barLabel)+'</div><section class="climate-story" aria-label="Latest change and what it means"><div class="climate-story-head"><small>Latest observed change</small><b>'+esc(invalid?'Structure weakened during the completed hour':obsLabel)+'</b><p>'+esc(invalid?'Earlier watch evidence remains in history; it is not rewritten.':'This is a descriptive observation, not an automatic entry instruction.')+'</p></div><ol class="climate-story-steps"><li><small><i>1</i>Observed</small><p>'+esc(methodObserved)+'</p></li><li><small><i>2</i>Interpreted</small><p>'+esc(methodInterpreted)+'</p></li><li><small><i>3</i>Practical</small><p>'+esc(methodPractical)+'</p></li></ol><details class="climate-story-evidence"><summary>Evidence behind the climate<small>Reference · continuation · feed</small></summary><div class="climate-story-evidence-body"><div class="market-climate-data-grid">'+climateDataCell('Structure reference',ref)+climateDataCell('Continuation',c1)+climateDataCell('Feed',t.volReady?'Hourly volume usable'+(volumeSourceShort()?' · '+volumeSourceShort():''):'Check hourly feed')+'</div><p class="market-climate-footnote">Climate is a transparent descriptive layer. It does not change the existing engine, risk, sizing, plan, Journal or order behaviour. If evidence is stale or incomplete, the correct state is Unknown.</p></div></details></section><div class="market-climate-actions"><button type="button" class="btn secondary" data-action="cd-why">Open entry Gates separately</button><span>Climate explains the environment · Gates evaluate the ticket</span></div></section>';
+    return '<section class="market-climate climate-'+tone+'" aria-labelledby="market-climate-title"><header class="market-climate-head"><div><small class="market-climate-kicker">Coin climate · observation layer</small><h2 id="market-climate-title">Market climate</h2><p>'+esc(fresh.label||'Freshness unavailable')+' · '+esc(String(f.coin||state.settings.coinTicker).toUpperCase())+' / '+esc(String(state.settings.vsCurrency||'gbp').toUpperCase())+'</p></div><span class="market-climate-status climate-'+tone+'"><i></i>'+esc((status==='UNKNOWN'?'Unavailable':status)+' · '+statusWord)+'</span></header><p class="market-climate-subtitle">'+esc(subtitle)+'</p><div class="market-climate-track" aria-label="Climate continuum">'+trackHtml+'</div><div class="market-climate-readout"><b>What the data says</b><span>'+esc(readout)+'</span></div><div class="market-climate-meta"><span>Completed hour · '+esc(barLabel)+'</span><span>Freshness · '+esc(fresh.label||'unknown')+'</span><span>T1 / C1 · observation only</span></div><div class="market-climate-glance"><div class="market-climate-glance-head"><h3>'+esc(readingsTitle)+'</h3><small>No magic composite · inspect each dimension</small></div>'+marketClimateLayoutHtml(climateReadings,barLabel)+'</div><section class="climate-story" aria-label="Latest change and what it means"><div class="climate-story-head"><small>Latest observed change</small><b>'+esc(invalid?'Structure weakened during the completed hour':obsLabel)+'</b><p>'+esc(invalid?'Earlier watch evidence remains in history; it is not rewritten.':'This is a descriptive observation, not an automatic entry instruction.')+'</p></div><ol class="climate-story-steps"><li><small><i>1</i>Observed</small><p>'+climateColourText(methodObserved,tone)+'</p></li><li><small><i>2</i>Interpreted</small><p>'+climateColourText(methodInterpreted,tone)+'</p></li><li><small><i>3</i>Practical</small><p>'+climateColourText(methodPractical,tone)+'</p></li></ol><details class="climate-story-evidence"><summary>Evidence behind the climate<small>Reference · continuation · feed</small></summary><div class="climate-story-evidence-body"><div class="market-climate-data-grid">'+climateDataCell('Structure reference',ref,'neutral')+climateDataCell('Continuation',c1,tone)+climateDataCell('Feed',t.volReady?'Hourly volume usable'+(volumeSourceShort()?' · '+volumeSourceShort():''):'Check hourly feed',t.volReady?'good':'mid')+'</div><p class="market-climate-footnote">'+climateColourText('Climate is a transparent descriptive layer. It does not change the existing engine, risk, sizing, plan, Journal or order behaviour. If evidence is stale or incomplete, the correct state is Unknown.',tone)+'</p></div></details></section><div class="market-climate-actions"><button type="button" class="btn secondary" data-action="cd-why">Open entry Gates separately</button><span>Climate explains the environment · Gates evaluate the ticket</span></div></section>';
   }
   function cdMismatch(f){var entry=Number(state.sizer.entry),quote=Number(f.t.price);return f.fresh.kind!=='sample'&&!f.fresh.stale&&entry>0&&quote>0&&Math.abs(entry/quote-1)>.15;}
   function cdChartOptions(c,ticket,include){var low=Math.min.apply(null,c.prices),high=Math.max.apply(null,c.prices),all=[];['entry','stop','target'].forEach(function(k){var v=Number(ticket[k]);if(v>0&&isFinite(v))all.push({v:v,label:k,col:k==='stop'?'#f397a5':k==='target'?'#b6d68e':'#d8dfe8'});});return {levels:include?all:all.filter(function(l){return l.v>=low&&l.v<=high;}),excluded:include?[]:all.filter(function(l){return l.v<low||l.v>high;})};}
@@ -13126,8 +13152,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Climate colour inside (v20)",
+          "<p class=\"update-when\">Latest. Tapping a Climate reading now opens <b>colour-coded detail inside</b>, like the Market stats: numbers, prices, thresholds and words coloured <b>green aligned, red against, amber mixed/wait, muted unknown</b> — in the prose, the data cells, the scale legend and the boundary note, in <b>every layout and every reading</b>. Multi-part values colour part by part (UP green, DOWN red). Same readings and honesty; Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Climate fills itself (v19)",
-          "<p class=\"update-when\">Latest. Climate readings showed <b>Unknown</b> for coins like OCEAN because context was skipped for any coin not on a hard-coded list, before any provider was asked. That gate is gone: <b>Coinbase and OKX check their own markets</b>, hourly candles/volume are no longer blocked either, and the <b>background refresh now backfills Climate</b> with evidence so it is ready before you open Market. If a reading is still Unknown it now <b>says why</b> instead of a bare Unknown. Missing is still never invented, and Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
+          "<p class=\"update-when\">Previous pass. Climate readings showed <b>Unknown</b> for coins like OCEAN because context was skipped for any coin not on a hard-coded list, before any provider was asked. That gate is gone: <b>Coinbase and OKX check their own markets</b>, hourly candles/volume are no longer blocked either, and the <b>background refresh now backfills Climate</b> with evidence so it is ready before you open Market. If a reading is still Unknown it now <b>says why</b> instead of a bare Unknown. Missing is still never invented, and Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Climate compressed (v18)",
           "<p class=\"update-when\">Previous pass. Market climate gets the <b>same one-page treatment</b> as the stats: header on one row, the seven readings <b>one row each</b> with a thin scale bar, tap any reading for its colour-coded detail underneath. Same readings, numbers and honesty — missing still reads Unknown, and Climate still does not change Gates. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Market compressed properly (v17)",

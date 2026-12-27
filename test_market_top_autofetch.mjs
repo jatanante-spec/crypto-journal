@@ -3,7 +3,7 @@ const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const css=fs.readFileSync('apps-script/Styles.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 let n=0,f=0; const check=(c,m)=>{n++; if(!c){f++; console.error('FAIL',m);}};
-check(runtime.includes("window.CJ_VERSION = 'v19 · 27 Dec 2026'"),'version v14');
+check(runtime.includes("window.CJ_VERSION = 'v20 · 27 Dec 2026'"),'version v14');
 // overlap: measure real header, not hidden nav/budget only
 check(js.includes('MARKET-TOP-1'),'market top marker');
 check(js.includes('document.querySelector("#main .budget-bar")'),'measures micro-line');
