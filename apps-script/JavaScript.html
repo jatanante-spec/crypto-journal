@@ -302,6 +302,13 @@
   var fixingId = null;
   var busy = false;
   var fetchSeq = 0;
+  /* TRUE-PARALLEL-1 (v23): per-coin refresh generation. Scout peek and
+     Market Fetch may run at the same time; whichever STARTED last owns
+     the coin, so an older-started response landing late can never
+     overwrite fresher data and stamp it fresh. */
+  var coinRefreshGen = {}, coinRefreshSeq = 0;
+  function claimCoinRefresh(ticker){var t=String(ticker||'').toUpperCase();coinRefreshGen[t]=++coinRefreshSeq;return coinRefreshGen[t];}
+  function coinRefreshCurrent(ticker,gen){var t=String(ticker||'').toUpperCase();return !gen||coinRefreshGen[t]===gen;}
   var errorMsg = "";
   var draft = blankTrade("SOL");
   var SETUP_TAGS = ["Breakout", "Mean Rev", "VWAP", "News"];
@@ -752,7 +759,7 @@
     try{
       pair = pairByTicker(want);
       ensureCoinBook(want);
-      scoutPeekStarted[want]={startedAt:new Date().toISOString(),beforeFetchedAt:state.books[pair.ticker].market.lastFetchedAt||'',beforeStatus:state.books[pair.ticker].market.scoutPeekStatus||''};
+      scoutPeekStarted[want]={gen:claimCoinRefresh(want),startedAt:new Date().toISOString(),beforeFetchedAt:state.books[pair.ticker].market.lastFetchedAt||'',beforeStatus:state.books[pair.ticker].market.scoutPeekStatus||''};
       state.books[pair.ticker].market.scoutPeekStatus='pending';
       state.books[pair.ticker].market.scoutPeekStatusAt=new Date().toISOString();
     }catch(e){
@@ -789,8 +796,14 @@
           /* DATA-SAFETY-1: verify the payload BEFORE applying/stamping it.
              An empty response keeps the last good evidence and timestamps. */
           var verified=verifyScoutPeek(live,book,peekMeta.beforeFetchedAt);
-          if (verified.ok) {
-            applyPeekToBook(want, live);
+          if (verified.ok && !coinRefreshCurrent(want,peekMeta.gen)) {
+            /* TRUE-PARALLEL-1: a Market Fetch for this coin started after
+               this peek, so the peek is superseded — do not apply it over
+               the fresher fetch. The job counts it done; if that fetch
+               fails, runLiveFetch requeues the coin. */
+            verified={ok:true,reason:'superseded by Market Fetch'};
+          } else if (verified.ok) {
+            applyPeekToBook(want, live, null, peekMeta.gen);
           } else {
             book.market.scoutPeekStatus = peekMeta.beforeFetchedAt ? (peekMeta.beforeStatus || 'success') : 'failed';
             book.market.scoutPeekStatusAt=new Date().toISOString();
@@ -805,7 +818,9 @@
           watchlistToast = want + " · " + (verified.ok ? "updated and verified" : "update not verified — last good evidence kept") +
             (cl ? " · Scout bias " + cl.bias : "") + (left ? " · " + left + " Peek left" : "");
           save();
-          syncWatchlistUi();
+          /* TRUE-PARALLEL-1: Scout landing the coin open in Market
+             re-renders Market so ages/values move without a tap. */
+          if(want===state.settings.coinTicker&&page==='market'&&!editingId)render();else syncWatchlistUi();
         } finally { peekDone(); }
       })
       .withFailureHandler(function (err) {
@@ -1002,7 +1017,8 @@
     }
   }
 
-  function applyPeekToBook(ticker, live, sourceFallback) {
+  function applyPeekToBook(ticker, live, sourceFallback, gen) {
+    if(gen&&typeof coinRefreshCurrent==='function'&&!coinRefreshCurrent(ticker,gen))return false; /* TRUE-PARALLEL-1 generation guard */
     var pair = ensureCoinBook(ticker);
     var book = state.books[pair.ticker];
     /* DATA-SAFETY-1: only fields the response actually carries replace the
@@ -1537,14 +1553,8 @@
   var marketAutoFetchRetry = 0;
   function maybeRefreshLive() {
     if(page==='scout')return;
-    if(scoutPeekCount()||scoutPeekQueue.length){
-      /* MARKET-AUTOFETCH-1: Scout queue used to silently block Market
-         auto-fetch forever. Retry shortly; the 12s timer is the backstop. */
-      if(page==='market'&&!marketAutoFetchRetry){
-        marketAutoFetchRetry=setTimeout(function(){marketAutoFetchRetry=0;maybeRefreshLive();},6000);
-      }
-      return;
-    }
+    /* TRUE-PARALLEL-1: Market auto-fetch no longer defers to the Scout
+       queue — both refresh at once, generation-guarded per coin. */
     if (!canCloud() || busy || applyingRemote || editingId) return;
     var at = state.market && state.market.lastFetchedAt;
     var age = at ? Date.now() - new Date(at).getTime() : Infinity;
@@ -13153,6 +13163,8 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — True parallel refresh (v23)",
+          "<p>Market <b>Fetch now runs while Scout refreshes</b> — no more waiting for the queue or cancelling it. Scout keeps scanning coin by coin in the background while the Market coin fetches at the same time, and auto-fetch no longer defers either. If the same coin is in both, the <b>later-started refresh wins</b> and an older response landing late can never overwrite fresher data; a queued duplicate is removed and marked done when Fetch lands, or rejoins the queue if Fetch fails or times out. Scout landing the coin open in Market <b>re-renders Market</b> so ages move without a tap, and a hung Fetch times out instead of wedging. No gate, verdict, sizing or fee rule changed.</p>") +
         manualSec("27 Dec 2026 — Climate cell wrapping (v22)",
           "<p>Observed and other long Climate values no longer stack one piece per line. Colour-coded numbers stay inline and long cells get extra width.</p>") +
         manualSec("27 Dec 2026 — Positioning fallbacks (v21)",
@@ -15331,7 +15343,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   function triageFocusRefreshOne(ticker){
     if(!ticker)return;
     if(!canCloud()){watchlistToast='Refresh needs the deployed app.';triageUpdate(false);return;}
-    if(busy||scoutPeekCount()||scoutPeekQueue.length){watchlistToast='A refresh is already running · wait for it, or use Cancel queued.';triageUpdate(false);return;}
+    if(scoutPeekCount()||scoutPeekQueue.length){watchlistToast='A refresh is already running · wait for it, or use Cancel queued.';triageUpdate(false);return;}
     triageStart('one',ticker);
     var st=triageJob&&triageJob.items[ticker];
     if(st==='queued'||st==='active'||st==='done'){watchlistToast='Refreshing '+ticker+' · this coin only.';triageUpdate(false);}
@@ -15606,13 +15618,13 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
          Reschedule instead; visibility/pageshow still kick sooner. */
       if(document.hidden||!canCloud()||(window.CJ_BACKEND==='supabase'&&!smartAccountReady)){smartScheduleReconcile(5000);return;}
       smartQueueLoad();
-      if(busy||pullInFlight){smartScheduleReconcile();return;}
+      if(pullInFlight){smartScheduleReconcile();return;} /* TRUE-PARALLEL-1: Market Fetch does not freeze Scout recovery */
       if(triageJob&&!triageJob.stopped&&state.settings.smartRefreshAutoResume!==false&&Object.keys(triageJob.items).some(function(t){return triageJob.items[t]==='interrupted';}))smartQueueResume(true);
       else drainScoutPeekQueue();
     },delay==null?250:delay);
   }
   function smartQueueResume(automatic){
-    if(!canCloud()||busy||document.hidden||scoutPeekCount()||scoutPeekQueue.length||!triageJob||triageJob.owner!==smartQueueKey())return;
+    if(!canCloud()||document.hidden||scoutPeekCount()||scoutPeekQueue.length||!triageJob||triageJob.owner!==smartQueueKey())return;
     if(automatic&&(triageJob.stopped||state.settings.smartRefreshAutoResume===false))return;
     triageJob.completedAt=null;smartSavedAvailable=false;triageJob.stopped=false;
     Object.keys(triageJob.items).forEach(function(t){if((triageJob.items[t]==='interrupted'||(!automatic&&triageJob.items[t]==='cancelled'))&&state.settings.coinLibrary.indexOf(t)>=0){triageJob.items[t]='queued';if(scoutPeekQueue.indexOf(t)<0)scoutPeekQueue.push(t);}});
@@ -15631,7 +15643,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
      the items if desynced, then drain. Stop is still never undone, and
      interrupted coins only rejoin when auto-resume is on. */
   function smartQueueWatchdog(){
-    if(!triageJob||triageJob.stopped||triagePaused||document.hidden||!canCloud()||busy||pullInFlight)return false;
+    if(!triageJob||triageJob.stopped||triagePaused||document.hidden||!canCloud()||pullInFlight)return false; /* TRUE-PARALLEL-1 watchdog exempt from Market busy */
     if(triageJob.owner&&triageJob.owner!==smartQueueKey())return false;
     if(scoutPeekCount())return false;
     var items=triageJob.items||{},changed=false;
@@ -15657,7 +15669,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     return (Number(now)||Date.now())-last>60000;
   }
   function smartRefreshControlsHtml(running,c){
-    var selected=triageSelected||state.settings.scoutRefreshSelected||'',blocked=running||!canCloud()||busy;
+    var selected=triageSelected||state.settings.scoutRefreshSelected||'',blocked=running||!canCloud(); /* TRUE-PARALLEL-1 */
     return '<div class="srp-controls">'+
       '<button type="button" data-action="triage-all"'+(blocked?' disabled':'')+'>Refresh stale</button>'+
       '<button type="button" data-action="triage-force"'+(blocked?' disabled':'')+'>Force all</button>'+
@@ -16125,7 +16137,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   }
 
   function triageStart(mode,ticker){
-    if(!canCloud()||busy||scoutPeekCount()||scoutPeekQueue.length)return;
+    if(!canCloud()||scoutPeekCount()||scoutPeekQueue.length)return; /* TRUE-PARALLEL-1: Scout may start while Market Fetch runs */
     var list=mode==='force'||mode==='all'||mode==='watch'?libraryPairs().map(function(p){return p.ticker;}):mode==='one'?[ticker]:mode==='retry'&&triageJob?Object.keys(triageJob.items).filter(function(t){return triageJob.items[t]==='failed';}):triageMatches(triageCache).map(function(r){return r.pair.ticker;});
     list=list.filter(function(t,i){return list.indexOf(t)===i&&state.settings.coinLibrary.indexOf(t)>=0;});
     var before=list.length;smartReturnMessage='';
@@ -17428,7 +17440,10 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
   });
 
   function runLiveFetch() {
-    if(scoutPeekCount()||scoutPeekQueue.length){errorMsg="Scout refresh operations are still running. Wait or cancel queued work first.";render();return;}
+    /* TRUE-PARALLEL-1 (v23): Market Fetch runs while Scout refreshes.
+       Same coin queued in Scout is deduped out (Fetch is a superset of
+       peek) and marked done when Fetch lands; same coin actively
+       peeking races under the generation guard, Fetch started last. */
     if (typeof google === "undefined" || !google.script || !google.script.run) {
       errorMsg = "Fetch only works in the deployed Apps Script web app.";
       render();
@@ -17436,13 +17451,35 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     }
     var want = state.settings.coinTicker;
     var seq = ++fetchSeq;
+    var gen = claimCoinRefresh(want);
+    var dedupedQueued = false;
+    var qAt = scoutPeekQueue.indexOf(want);
+    if (qAt >= 0) { scoutPeekQueue.splice(qAt, 1); dedupedQueued = true; smartQueueSave(); }
+    function requeueDeduped() {
+      if (!triageJob || triageJob.stopped || !Object.prototype.hasOwnProperty.call(triageJob.items, want)) return;
+      if (!dedupedQueued && triageJob.items[want] !== 'done') return;
+      if (scoutPeekPending(want)) return;
+      triageJob.items[want] = 'queued';
+      scoutPeekQueue.unshift(want);
+      smartQueueSave(); drainScoutPeekQueue();
+    }
     busy = true;
     errorMsg = "";
     render();
     function fetchDone() {
       /* Only the latest fetch owns busy; a coin switch already cleared it. */
       if (seq === fetchSeq) busy = false;
+      clearTimeout(fetchTimeout);
     }
+    /* TRUE-PARALLEL-1: a hung Fetch must not wedge busy forever (the
+       runtime also aborts the request at 45s). On timeout the late
+       response is invalidated and a deduped Scout coin rejoins. */
+    var fetchTimeout = setTimeout(function () {
+      if (seq !== fetchSeq) return;
+      fetchSeq++; busy = false;
+      errorMsg = "Fetch timed out — last good evidence kept. Scout kept refreshing.";
+      requeueDeduped(); render();
+    }, 60000);
     try {
     google.script.run
       .withSuccessHandler(function (live) {
@@ -17454,16 +17491,19 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
           var payload = Array.isArray(live) ? { closes: live } : live;
           if (!verifyScoutPeek(payload, { market: state.market }, state.market.lastFetchedAt || '').ok) {
             errorMsg = "Fetch returned no usable data — last good evidence kept.";
+            requeueDeduped();
             return;
           }
           /* CONNECTED-1: Market Fetch writes through the same single
              path as a Scout peek/inspector refresh, so the book, the
              active state, Scout and Market all update together and a
              manual override clears in both tabs. */
-          if (!applyPeekToBook(want, payload, "CoinGecko")) {
+          if (!applyPeekToBook(want, payload, "CoinGecko", gen)) {
             errorMsg = "Fetch returned no usable data \u2014 last good evidence kept.";
+            requeueDeduped();
             return;
           }
+          if (triageJob && Object.prototype.hasOwnProperty.call(triageJob.items, want) && triageJob.items[want] !== 'cancelled') triageJobOutcome(want, true);
           save();
         } finally {
           fetchDone();
@@ -17474,6 +17514,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         try {
           if (seq !== fetchSeq) return;
           errorMsg = err && err.message ? err.message : String(err);
+          requeueDeduped();
         } finally {
           fetchDone();
           render();
@@ -17895,7 +17936,7 @@ function triageUnfoldHalf(btn){
 function triageUnfoldBarHtml(r){
   var tk = esc(r.pair.ticker), locked = !!scoutLockFor(r.pair.ticker);
   return '<div class="triage-unfold-bar">' +
-    '<button type="button" class="pri" data-action="triage-refresh-one" data-ticker="' + tk + '"' + (!canCloud() || busy || scoutPeekCount() || scoutPeekQueue.length ? ' disabled' : '') + '>' + triageRecordIcon('refresh') + '<span>Refresh</span></button>' +
+    '<button type="button" class="pri" data-action="triage-refresh-one" data-ticker="' + tk + '"' + (!canCloud() || scoutPeekCount() || scoutPeekQueue.length ? ' disabled' : '') + '>' + triageRecordIcon('refresh') + '<span>Refresh</span></button>' +
     '<button type="button" data-action="triage-open" data-page-target="sizer" data-ticker="' + tk + '"' + (locked ? ' class="locked"' : '') + '>' + triageRecordIcon('sizer') + '<span>' + (locked ? 'Locked' : 'Sizer') + '</span></button>' +
     '<button type="button" data-action="triage-open" data-page-target="market" data-ticker="' + tk + '">' + triageRecordIcon('market') + '<span>Market</span></button>' +
     '<button type="button" data-action="pc-open" data-ticker="' + tk + '">' + triageRecordIcon('context') + '<span>Context</span></button>' +
@@ -18754,7 +18795,7 @@ function triageUnfoldHtml(r, o){
     var combinedSummary=document.getElementById('triage-combined-summary');
     if(combinedSummary){var readyCount=triageCache.filter(function(r){return r.context.ready&&!r.mismatch&&!scoutLockFor(r.pair.ticker);}).length,attentionCount=triageCache.filter(function(r){return !r.context.ready||r.mismatch||!!scoutLockFor(r.pair.ticker);}).length,progress=triageProgressLabel()||(scoutPeekCount()+scoutPeekQueue.length?'Refreshing coins · '+scoutPeekCount()+' active · '+scoutPeekQueue.length+' queued':'');combinedSummary.textContent=progress||((unifiedScoutScope==='find'?findRows.length:rows.length)+' shown · '+readyCount+' research ready · '+attentionCount+' need attention');}
     var scanStatus=document.getElementById('triage-scan-status');if(scanStatus)scanStatus.textContent=triageQueueText();
-    var locked=!canCloud()||busy||!!(scoutPeekCount()+scoutPeekQueue.length),counts=triageJobCounts(),refresh=document.getElementById('triage-refresh'),all=document.getElementById('triage-all'),retry=document.getElementById('triage-retry'),resume=document.getElementById('triage-resume'),cancel=document.getElementById('triage-cancel');
+    var locked=!canCloud()||!!(scoutPeekCount()+scoutPeekQueue.length),counts=triageJobCounts(),refresh=document.getElementById('triage-refresh'),all=document.getElementById('triage-all'),retry=document.getElementById('triage-retry'),resume=document.getElementById('triage-resume'),cancel=document.getElementById('triage-cancel');
     [refresh,all,retry,resume,cancel].forEach(function(b){if(b)b.hidden=unifiedScoutScope==='find'&&(b!==cancel);});if(refresh){refresh.disabled=locked||!rows.length;if(refresh.dataset.minimalHeader){refresh.textContent='↻';refresh.setAttribute('aria-label',(locked?'Refresh unavailable or running':'Refresh visible coins')+' · '+rows.length);refresh.title=(unifiedScoutScope==='all'&&triageFilter==='all'?'Refresh stale saved coins':'Refresh stale visible coins')+' · '+rows.length;}else refresh.textContent=(scoutPhoneLayout()?(unifiedScoutScope==='all'&&triageFilter==='all'?'Refresh all · ':'Refresh visible · '):'Refresh filtered · ')+rows.length;}if(all){all.disabled=locked||!triageCache.length;all.textContent='Refresh all saved · '+triageCache.length;}if(retry){retry.disabled=locked||!counts.failed;retry.textContent='Retry failed · '+counts.failed;}if(resume){resume.hidden=true;resume.disabled=true;resume.textContent='Continuing automatically';}if(cancel)cancel.disabled=!scoutPeekQueue.length;
     /* the compact page had no Retry or Cancel at all: they only ever existed in the wide
        scanbar, so a failed refresh on a phone could not be retried or stopped */
@@ -18928,7 +18969,7 @@ function triageUnfoldHtml(r, o){
           })())+
       '</div>'+
       '<div class="triage-record-bar">'+
-        '<button type="button" id="triage-record-refresh" class="pri" data-action="triage-refresh-one" data-ticker="'+esc(r.pair.ticker)+'"'+(!canCloud()||busy||scoutPeekCount()||scoutPeekQueue.length?' disabled':'')+'>'+triageRecordIcon('refresh')+'<span>Refresh</span></button>'+
+        '<button type="button" id="triage-record-refresh" class="pri" data-action="triage-refresh-one" data-ticker="'+esc(r.pair.ticker)+'"'+(!canCloud()||scoutPeekCount()||scoutPeekQueue.length?' disabled':'')+'>'+triageRecordIcon('refresh')+'<span>Refresh</span></button>'+
         '<button type="button" id="triage-record-sizer"'+(lock?' class="locked"':'')+' data-action="triage-open" data-page-target="sizer" data-ticker="'+esc(r.pair.ticker)+'">'+triageRecordIcon('sizer')+'<span>'+esc(sizerLabel)+'</span></button>'+
         '<button type="button" id="triage-record-market" data-action="triage-open" data-page-target="market" data-ticker="'+esc(r.pair.ticker)+'">'+triageRecordIcon('market')+'<span>Market</span></button>'+
         '<button type="button" id="triage-record-context" data-action="pc-open" data-ticker="'+esc(r.pair.ticker)+'">'+triageRecordIcon('context')+'<span>Context</span></button>'+
