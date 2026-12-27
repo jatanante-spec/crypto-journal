@@ -13115,8 +13115,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Market compressed properly (v17)",
+          "<p class=\"update-when\">Latest. The v16 compression <b>lost to older spacing rules</b> on the phone, so rows barely moved. v17 answers those rules directly: Market stat rows are now <b>about half the height</b>, text size unchanged. Same stats, colours and tap-to-expand detail. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Market compressed (v16)",
-          "<p class=\"update-when\">Latest. The one-page Market rows are <b>compressed to about half the height</b> — tighter row and section spacing, <b>text size unchanged</b> — so more stats fit on screen with less scrolling. Same stats, colours, tap-to-expand detail and honesty. No gate, verdict, sizing or fee rule changed.</p>", true) +
+          "<p class=\"update-when\">Previous pass. The one-page Market rows are <b>compressed to about half the height</b> — tighter row and section spacing, <b>text size unchanged</b> — so more stats fit on screen with less scrolling. Same stats, colours, tap-to-expand detail and honesty. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Market one page, no boxes (v15)",
           "<p class=\"update-when\">Previous pass. Market stats are now <b>one page with no boxes</b>: Price / Momentum / Derivatives / Sentiment / Evidence sections, one row per stat with a thin divider, value on the right. Tapping a row opens <b>colour-coded detail</b> under it — numbers, thresholds and readings coloured green / red / amber by the same rule, source and age below — instead of a grey paragraph in a chunky box. Multi-part values (7d / 30d, MTF, funding z) are coloured part by part. Same stats, same sources, same honesty: missing is still Unavailable. No gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Market top + auto-fetch (v14)",

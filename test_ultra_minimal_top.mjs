@@ -21,5 +21,5 @@ check(layer.includes('.budget-bar')&&layer.includes('font-size:11px'),'micro mon
 check(layer.includes('.cmd-btn{min-height:34px'),'tabs squeezed');
 check(!/su-toggle|su-badges|triage-unified-row|scout-unified-minimal/.test(layer),'coin rows untouched by squeeze layer');
 check(app.includes('Ultra-minimal top (v9.11)'),'Updates entry');
-check(runtime.includes("window.CJ_VERSION = 'v16 · 27 Dec 2026'"),'version v10');
+check(runtime.includes("window.CJ_VERSION = 'v17 · 27 Dec 2026'"),'version v10');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);
