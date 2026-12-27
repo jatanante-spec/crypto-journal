@@ -36,6 +36,6 @@ check(cells.includes('not the full BUY verdict'),'backtest honesty label');
 check(cells.includes('Small sample'),'small sample flagged');
 check(cells.includes('direction is not predicted'),'squeeze no direction claim');
 check(app.includes('kind: "signal"')&&app.includes('btSignalCross(o.sigLast'),'signal alerts wired');
-check(runtime.includes("window.CJ_VERSION = 'v21 · 27 Dec 2026'"),'version v13');
+check(runtime.includes("window.CJ_VERSION = 'v22 · 27 Dec 2026'"),'version v13');
 check(app.includes('Backtest + alerts (v13)'),'Updates entry');
 console.log(`\n${n-f}/${n} PASS`);process.exit(f?1:0);
