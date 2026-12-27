@@ -6869,7 +6869,8 @@
   function climateDataCell(label,value,tone){
     var v=value==null||value===''?'Unknown':String(value);
     var cls=/^(unknown|unavailable|—)$/i.test(v.trim())?'unknown':(tone||'neutral');
-    return '<div class="market-climate-data cc-cell-'+cls+'"><small>'+esc(label)+'</small><b>'+climateColourText(v,cls)+'</b></div>';
+    var wide=v.length>18?' cc-cell-wide':'';
+    return '<div class="market-climate-data cc-cell-'+cls+wide+'"><small>'+esc(label)+'</small><b>'+climateColourText(v,cls)+'</b></div>';
   }
   function marketClimateReading(id,label,value,detail,tone,body){
     tone=climateToneClass(tone);
@@ -13152,6 +13153,8 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Climate cell wrapping (v22)",
+          "<p>Observed and other long Climate values no longer stack one piece per line. Colour-coded numbers stay inline and long cells get extra width.</p>") +
         manualSec("27 Dec 2026 — Positioning fallbacks (v21)",
           "<p class=\"update-when\">Latest. Climate <b>Positioning</b> no longer goes Unknown when one OKX call fails: funding, history, open interest and long/short are now <b>settled separately</b> (funding alone is a valid reading, missing parts stay Unknown), and if OKX has no usable perpetual for the coin it falls back to <b>Bybit, then Binance</b> — first real source wins, <b>labelled by name</b>, never blended. The same payload feeds the Funding / Open interest / Long-short stats, so they agree. Still context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Climate colour inside (v20)",

@@ -12830,4 +12830,18 @@ body.command-strip-mode #main .market-screen .climate-boundary,
 body.command-strip-mode #main .market-screen .market-climate-footnote,
 body.command-strip-mode #main .market-screen .climate-pn-legend{color:var(--muted)!important}
 body.command-strip-mode #main .market-screen .climate-chip b{color:var(--text)!important}
+
+/* CLIMATE-CELL-WRAP-1 (v22): colour-coded numbers inside a data cell are
+   nested <b> elements; the old .market-climate-data b{display:block}
+   stacked every number/date piece on its own line (Observed cell).
+   Direct child stays block, nested colour stays inline, long values
+   get a wide cell. High specificity + !important (v16 lesson). */
+body.command-strip-mode #main .market-screen .market-climate-data-grid{grid-template-columns:repeat(auto-fit,minmax(100px,1fr))!important}
+body.command-strip-mode #main .market-screen .market-climate-data{min-width:0!important}
+body.command-strip-mode #main .market-screen .market-climate-data.cc-cell-wide{grid-column:span 2!important}
+body.command-strip-mode #main .market-screen .market-climate-data>b{display:block!important;overflow-wrap:break-word!important;word-break:normal!important;hyphens:none!important}
+body.command-strip-mode #main .market-screen .market-climate-data>b b,
+body.command-strip-mode #main .market-screen .market-climate-data>b span{display:inline!important}
+body.command-strip-mode #main .market-screen .climate-chip>b b,
+body.command-strip-mode #main .market-screen .climate-chip>b span{display:inline!important}
 </style>
