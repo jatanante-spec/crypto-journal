@@ -969,40 +969,106 @@ function cpVolatility_(got) {
   return { atr: now, atrPct: now / last.c * 100, pctl: Math.round(below / atrs.length * 100), hours: atrs.length,
     currency: got.product.split("-")[1], at: new Date(last.t).toISOString(), source: "Coinbase " + got.product + " hourly" };
 }
+/* DERIV-SENT-1 (v12) helpers. Real free public sources only; any failure
+   leaves that reading null (Unavailable in the app), never invented. */
+/** Last completed hourly [ts, ratio] row -> {ratio, longPct, at}. */
+function cpLsRow_(payload) {
+  const rows = (payload && payload.code === "0" && payload.data || [])
+    .map(function (r) { return [Number(r[0]), Number(r[1])]; })
+    .filter(function (r) { return isFinite(r[0]) && r[1] > 0; })
+    .sort(function (a, b) { return b[0] - a[0]; });
+  const done = rows.filter(function (r) { return r[0] + 3600000 <= Date.now(); })[0];
+  if (!done) return null;
+  return { ratio: done[1], longPct: done[1] / (1 + done[1]) * 100, at: new Date(done[0]).toISOString() };
+}
+/** alternative.me Crypto Fear & Greed (Bitcoin sentiment, daily, free, attribution required). */
+function cpFearGreed_() {
+  return cpCached_("cp_fng", 3600, async function () {
+    const j = await cpJson_("https://api.alternative.me/fng/?limit=2", 5000);
+    const rows = (j && j.data || []).map(function (r) {
+      return { value: Number(r.value), classification: String(r.value_classification || ""),
+        at: new Date(Number(r.timestamp) * 1000).toISOString() };
+    }).filter(function (r) { return isFinite(r.value) && r.value >= 0 && r.value <= 100 && isFinite(Date.parse(r.at)); });
+    if (!rows.length) throw new Error("Fear & Greed unavailable");
+    return { value: rows[0].value, classification: rows[0].classification, at: rows[0].at,
+      prevValue: rows[1] ? rows[1].value : null, source: "alternative.me" };
+  });
+}
+/** Relative strength vs BTC from aligned completed daily closes (same currency only). */
+function cpVsBtc_(coin, btc) {
+  const cur = function (x) { return x.product.split("-")[1] || ""; };
+  if (cur(coin) !== cur(btc)) throw new Error("Coin/BTC daily currencies differ");
+  const bByT = {}; btc.bars.forEach(function (b) { bByT[b.t] = b.c; });
+  const pairs = coin.bars.filter(function (b) { return bByT[b.t] > 0; })
+    .map(function (b) { return { t: b.t, c: b.c, b: bByT[b.t] }; });
+  if (pairs.length < 31) throw new Error("Too few aligned daily closes vs BTC");
+  const ret = function (k, n) { return (pairs[pairs.length - 1][k] / pairs[pairs.length - 1 - n][k] - 1) * 100; };
+  const xs = [], ys = [];
+  for (let i = pairs.length - 30; i < pairs.length; i++) {
+    xs.push(pairs[i].b / pairs[i - 1].b - 1); ys.push(pairs[i].c / pairs[i - 1].c - 1);
+  }
+  const mx = xs.reduce(function (a, b) { return a + b; }, 0) / xs.length;
+  const my = ys.reduce(function (a, b) { return a + b; }, 0) / ys.length;
+  let cov = 0, vx = 0, vy = 0;
+  for (let i = 0; i < xs.length; i++) { cov += (xs[i] - mx) * (ys[i] - my); vx += (xs[i] - mx) ** 2; vy += (ys[i] - my) ** 2; }
+  if (!(vx > 0) || !(vy > 0)) throw new Error("No variance vs BTC");
+  return { rs7: ret("c", 7) - ret("b", 7), rs30: ret("c", 30) - ret("b", 30),
+    beta: cov / vx, corr: cov / Math.sqrt(vx * vy), n: xs.length,
+    at: new Date(pairs[pairs.length - 1].t).toISOString(),
+    source: "Coinbase " + coin.product + " vs " + btc.product + " daily" };
+}
 function cpOkxPositioning_(ticker) {
   const inst = ticker + "-USDT-SWAP", base = "https://www.okx.com/api/v5/";
   return cpCached_("cp_okx_" + inst, 300, async function () {
     const all = await Promise.all([
       cpJson_(base + "public/funding-rate?instId=" + encodeURIComponent(inst), 5000),
-      cpJson_(base + "public/funding-rate-history?instId=" + encodeURIComponent(inst) + "&limit=30", 5000),
+      cpJson_(base + "public/funding-rate-history?instId=" + encodeURIComponent(inst) + "&limit=90", 5000),
       cpJson_(base + "rubik/stat/contracts/open-interest-volume?ccy=" + encodeURIComponent(ticker) + "&period=1H", 5000),
+    ]);
+    const extras = await Promise.allSettled([
+      cpJson_(base + "rubik/stat/contracts/long-short-account-ratio-contract?instId=" + encodeURIComponent(inst) + "&period=1H", 5000),
+      cpJson_(base + "rubik/stat/contracts/long-short-account-ratio-contract-top-trader?instId=" + encodeURIComponent(inst) + "&period=1H", 5000),
     ]);
     const fr = all[0] && all[0].code === "0" && all[0].data && all[0].data[0];
     if (!fr || fr.instId !== inst) throw new Error("OKX funding unavailable for " + inst);
     const funding = Number(fr.fundingRate) * 100;
     if (!isFinite(funding)) throw new Error("OKX funding invalid");
-    const hist = (all[1] && all[1].code === "0" && all[1].data || []).map(function (x) { return Number(x.realizedRate) * 100; })
-      .filter(function (x) { return isFinite(x); });
+    const histRows = (all[1] && all[1].code === "0" && all[1].data || [])
+      .map(function (x) { return { v: Number(x.realizedRate) * 100, t: Number(x.fundingTime) }; })
+      .filter(function (x) { return isFinite(x.v); });
+    const hist = histRows.map(function (x) { return x.v; });
+    const histTimes = histRows.map(function (x) { return x.t; }).filter(function (t) { return isFinite(t) && t > 0; });
+    let fundingZ = null;
+    if (hist.length >= 20) {
+      const mean = hist.reduce(function (a, b) { return a + b; }, 0) / hist.length;
+      const sd = Math.sqrt(hist.reduce(function (a, b) { return a + (b - mean) ** 2; }, 0) / hist.length);
+      if (sd > 0) fundingZ = (funding - mean) / sd;
+    }
     const oi = (all[2] && all[2].code === "0" && all[2].data || []).map(function (r) { return [Number(r[0]), Number(r[1])]; })
       .filter(function (r) { return isFinite(r[0]) && r[1] > 0; }).sort(function (a, b) { return a[0] - b[0]; });
-    let oiUsd = null, oiChg24 = null;
+    let oiUsd = null, oiChg24 = null, oiAt = null;
     if (oi.length) {
       const lastOi = oi[oi.length - 1];
       const dayAgo = oi.filter(function (r) { return Math.abs(r[0] - (lastOi[0] - 86400000)) <= 5400000; })
         .sort(function (a, b) { return Math.abs(a[0] - (lastOi[0] - 86400000)) - Math.abs(b[0] - (lastOi[0] - 86400000)); })[0];
-      oiUsd = lastOi[1];
+      oiUsd = lastOi[1]; oiAt = new Date(lastOi[0]).toISOString();
       if (dayAgo) oiChg24 = (lastOi[1] / dayAgo[1] - 1) * 100;
     }
     const interval = (Number(fr.nextFundingTime) - Number(fr.fundingTime)) / 3600000;
     return { funding: funding, fundingAvg: hist.length ? hist.reduce(function (a, b) { return a + b; }, 0) / hist.length : null,
-      fundingN: hist.length, intervalH: interval > 0 && interval <= 24 ? interval : 8, oiUsd: oiUsd, oiChg24: oiChg24,
+      fundingN: hist.length, fundingZ: fundingZ,
+      fundingHistFrom: histTimes.length ? new Date(Math.min.apply(null, histTimes)).toISOString() : null,
+      fundingHistTo: histTimes.length ? new Date(Math.max.apply(null, histTimes)).toISOString() : null,
+      lsCrowd: extras[0].status === "fulfilled" ? cpLsRow_(extras[0].value) : null,
+      lsTop: extras[1].status === "fulfilled" ? cpLsRow_(extras[1].value) : null,
+      intervalH: interval > 0 && interval <= 24 ? interval : 8, oiUsd: oiUsd, oiChg24: oiChg24, oiAt: oiAt,
       at: new Date(Number(fr.ts) || Date.now()).toISOString(), source: "OKX " + inst, oiScope: "all " + ticker + " contracts (OKX Rubik), not only " + inst };
   });
 }
 /** Small summary for the climate readings; arrays stay on the server. Never rejects. */
 async function cpClimateCtx_(coinId, vs, ticker) {
   const id = String(coinId || "solana"), cur = String(vs || "gbp").toLowerCase(), sym = String(ticker || "SOL").toUpperCase();
-  const ctx = { version: 1, retrievedAt: new Date().toISOString(), volatility: null, backdrop: null, positioning: null, errors: [] };
+  const ctx = { version: 2, retrievedAt: new Date().toISOString(), volatility: null, backdrop: null, positioning: null, fearGreed: null, vsBtc: null, errors: [] };
   try {
     try { bpKrakenAsset_(id, sym); } catch (e) { ctx.errors.push("Coin identity is not on the verified list; context skipped."); return ctx; }
     const r = await Promise.allSettled([
@@ -1010,6 +1076,7 @@ async function cpClimateCtx_(coinId, vs, ticker) {
       cpCoinbaseProduct_(sym, cur, 86400, 60),
       sym === "BTC" ? Promise.resolve(null) : cpCoinbaseProduct_("BTC", cur, 86400, 60),
       cpOkxPositioning_(sym),
+      cpFearGreed_(),
     ]);
     const why = function (x) { return bpFeedReason_(x.reason); };
     if (r[0].status === "fulfilled") {
@@ -1024,6 +1091,11 @@ async function cpClimateCtx_(coinId, vs, ticker) {
     if (bd.coin || bd.h4 || bd.btc) ctx.backdrop = bd;
     if (r[3].status === "fulfilled") ctx.positioning = r[3].value;
     else ctx.errors.push("Positioning: " + why(r[3]));
+    if (r[4].status === "fulfilled") ctx.fearGreed = r[4].value;
+    else ctx.errors.push("Fear & Greed: " + why(r[4]));
+    if (sym !== "BTC" && r[1].status === "fulfilled" && r[2].status === "fulfilled" && r[2].value) {
+      try { ctx.vsBtc = cpVsBtc_(r[1].value, r[2].value); } catch (e) { ctx.errors.push("vs BTC: " + cpMsg_(e)); }
+    }
   } catch (e) {
     ctx.errors.push("Context failed: " + bpFeedReason_(e));
   }
