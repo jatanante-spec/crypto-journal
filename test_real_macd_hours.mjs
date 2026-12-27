@@ -20,11 +20,11 @@ check(server.includes('var HOURLY_KEEP_ = 216;')&&server.includes('var HOURLY_OH
 check(server.includes('hourly: (pack.closes || []).slice(-216)')&&server.includes('hourlyAts: (pack.ats || []).slice(-216)'),'server-cache closes/ats 216');
 check(server.includes('hourlyVolumes: (pack.volumes || []).slice(-168)')&&server.includes('hourlyOhlc: (pack.ohlc || []).slice(-168)'),'server-cache vol/ohlc 168');
 check(server.includes('tail.ats[tail.ats.length-tail.bars.length+i]'),'ohlc timestamps tail-aligned');
-check((app.match(/\.slice\(-216\)/g)||[]).length>=6,'client closes/ats slices 216 (peek/snapshot/payload)');
+check((app.match(/\.slice\(-216\)/g)||[]).length>=4,'client closes/ats slices 216 (peek/snapshot; v11 Fetch shares the peek path)');
 check(app.includes('rOff=p.length-rows.length')&&app.includes('vOff=p.length-v.length'),'MFI/volume tail alignment');
 check(app.includes("'MA/MACD · warming '+o.fourHourCount+'/50','amber'"),'warming chip amber');
 check(css.includes('button.sbr-chip.sbr-amber'),'amber chip CSS');
 check(app.includes('200 clean consecutive hours'),'modal honest bars-needed wording');
 check(app.includes('Real MACD hours (v9.10)'),'Updates entry');
-check(runtime.includes("window.CJ_VERSION = 'v10 · 26 Dec 2026'"),'version v9.10');
+check(runtime.includes("window.CJ_VERSION = 'v11 · 27 Dec 2026'"),'version v9.10');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);

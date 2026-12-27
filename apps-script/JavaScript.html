@@ -803,7 +803,7 @@
           var cl = scoutClimateFromBook(book);
           var left = scoutPeekCount() + scoutPeekQueue.length;
           watchlistToast = want + " · " + (verified.ok ? "updated and verified" : "update not verified — last good evidence kept") +
-            (cl ? " · " + cl.bias : "") + (left ? " · " + left + " Peek left" : "");
+            (cl ? " · Scout bias " + cl.bias : "") + (left ? " · " + left + " Peek left" : "");
           save();
           syncWatchlistUi();
         } finally { peekDone(); }
@@ -1002,7 +1002,7 @@
     }
   }
 
-  function applyPeekToBook(ticker, live) {
+  function applyPeekToBook(ticker, live, sourceFallback) {
     var pair = ensureCoinBook(ticker);
     var book = state.books[pair.ticker];
     /* DATA-SAFETY-1: only fields the response actually carries replace the
@@ -1013,13 +1013,13 @@
     if (live && live.market && Number(live.market.price) > 0) {
       Object.assign(book.market, live.market, {
         lastFetchedAt: new Date().toISOString(),
-        source: live.source || live.market.source || "Peek"
+        source: live.source || live.market.source || sourceFallback || "Peek"
       });
     } else if (live && Number(live.price) > 0) {
-      Object.assign(book.market, live, { lastFetchedAt: new Date().toISOString(), source: "Peek" });
+      Object.assign(book.market, live, { lastFetchedAt: new Date().toISOString(), source: sourceFallback || "Peek" });
     } else {
       book.market.lastFetchedAt = new Date().toISOString();
-      book.market.source = (live && live.source) || book.market.source || "Peek";
+      book.market.source = (live && live.source) || sourceFallback || book.market.source || "Peek";
     }
     if (live && live.market && Array.isArray(live.market.hourlyOhlc) && live.market.hourlyOhlc.length) {
       book.market.hourlyOhlc = live.market.hourlyOhlc.slice(-168);
@@ -1037,6 +1037,11 @@
       book.market.atrHourly = Number(live.atrHourly) || 0;
     }
     if (live && live.market && live.market.hourlyFeed) book.market.hourlyFeed = live.market.hourlyFeed;
+    /* CONNECTED-1: climate context travels with the same write, and a
+       verified fetch/peek replaces hand-edited numbers, so the manual
+       override flag clears in Scout and Market together. */
+    if (live && live.market && live.market.climateCtx) book.market.climateCtx = live.market.climateCtx;
+    delete book.market.manualAt;
     if (live && live.hourly && live.hourly.length >= 15) {
       book.hourly = live.hourly.slice(-216);
       if (live.hourlyVolumes && live.hourlyVolumes.length) book.hourlyVolumes = live.hourlyVolumes.slice(-168);
@@ -1053,6 +1058,116 @@
       state.hourlyAts = (book.hourlyAts || []).slice();
     }
     return true;
+  }
+
+  /* CONNECTED-1 (v11) · Scout and Market are one coin, two views.
+     One truth line, computed once from the same book/state, rendered by
+     both tabs; one Climate status (the Market 7-reading status) with
+     Scout's LOOK/WAIT renamed "Scout bias" so the two cannot contradict;
+     manual override flagged in both tabs; refresh writes through the
+     single applyPeekToBook path (Scout peek, Market Fetch, inspector).
+     Climate is Unavailable — never invented — when the coin has no
+     climate context, stale/sample evidence, or no hourly structure. */
+  var connectedScoutJump = "";
+  function connectedAgeText(iso, nowMs) {
+    var at = Date.parse(iso || "");
+    if (!isFinite(at)) return "age unavailable";
+    var age = (Number(nowMs) || Date.now()) - at;
+    if (!(age >= -60000)) return "age unavailable";
+    return ageLabel(Math.max(0, age));
+  }
+  function connectedManual(m) {
+    return !!(m && (m.manualAt || m.source === "Manual override"));
+  }
+  function connectedHasClimateCtx(m) {
+    return !!(m && m.climateCtx && isFinite(Date.parse(m.climateCtx.retrievedAt || "")));
+  }
+  function connectedClimateStatus(x) {
+    x = x || {};
+    if (!x.usable || !x.hasClimateCtx) return { status: "Unavailable", tone: "unknown" };
+    if (x.invalid || x.pressured) return { status: "FRAGILE", tone: "bad" };
+    if (x.supportive) return { status: "SUPPORTIVE", tone: "good" };
+    return { status: "BALANCED", tone: "mid" };
+  }
+  function connectedClimateForBook(ticker, book, row) {
+    try {
+      var m = (book && book.market) || {};
+      var c = row && row.context ? row.context : triageContext(book);
+      var freshStale = row && row.fresh ? !!row.fresh.stale : bookFreshness(book).stale;
+      var tape = scoutTapeOwn(book, m, (book && book.closes) || []);
+      var o = row && row.observation ? row.observation
+        : deriveTrendObservation(c, { hourTrend: c.ready ? computeTrend(c.prices).trend : null,
+            hourHot: tape.hourRsi != null && tape.hourRsi >= 70, nearHigh: !!tape.nearHigh },
+            trendLoad().coins[ticker]);
+      var usable = !freshStale && !!c.ready;
+      var invalid = !!(c.broken || (o && o.code === "INVALIDATED"));
+      var pressured = !!(tape.tideDown || tape.hourTrend === "DOWN" || (o && o.code === "PRESSURE"));
+      var supportive = !!(usable && !invalid && !pressured && c.hl && c.ema && c.prices && c.prices.length &&
+        Number(c.prices[c.prices.length - 1]) > Number(c.ema[c.ema.length - 1]));
+      return connectedClimateStatus({ usable: usable, hasClimateCtx: connectedHasClimateCtx(m),
+        invalid: invalid, pressured: pressured, supportive: supportive });
+    } catch (e) { return { status: "Unavailable", tone: "unknown" }; }
+  }
+  function connectedTruth(ticker, row) {
+    var t = String(ticker || state.settings.coinTicker || "").toUpperCase();
+    var book = triageBook(t), m = book.market || {};
+    var fetched = !!(m.lastFetchedAt || m.quoteAt || connectedManual(m));
+    var price = fetched && Number(m.price) > 0 ? Number(m.price) : null;
+    var change = fetched && m.change24h != null && isFinite(Number(m.change24h)) ? Number(m.change24h) : null;
+    var verdict;
+    if (t === state.settings.coinTicker) {
+      /* The active coin's verdict is the Market/Sizer master verdict, so
+         Scout and Market can never show two verdicts for the open coin. */
+      try { verdict = cdMaster(cdFrame(false)); } catch (e) { verdict = "WAIT"; }
+    } else {
+      try {
+        var r = scoutReadiness(row && row.pair && row.pair.ticker === t ? row : { pair: pairByTicker(t), book: book }, null);
+        verdict = r && r.verdict ? r.verdict : "WAIT";
+      } catch (e) { verdict = "WAIT"; }
+    }
+    var climate = connectedClimateForBook(t, book, row);
+    var bias = null;
+    try { var cl = scoutClimateFromBook(book); bias = cl ? cl.bias : null; } catch (e) {}
+    return { ticker: t, price: price, change: change, verdict: verdict,
+      climate: climate.status, climateTone: climate.tone, scoutBias: bias,
+      quoteAge: connectedAgeText(effectiveQuoteIso(m)),
+      evidenceAge: connectedAgeText(m.evidenceAt || m.lastFetchedAt),
+      climateAge: connectedAgeText(m.climateCtx && m.climateCtx.retrievedAt),
+      source: connectedManual(m) ? "Manual override"
+        : (m.quoteAt && m.quoteAt > (m.lastFetchedAt || "") ? (m.quoteSource || "Server cache")
+        : (m.source || "source not recorded")),
+      manual: connectedManual(m) };
+  }
+  function connectedTruthHtml(ticker, surface, row) {
+    var x = connectedTruth(ticker, row);
+    var px = x.price == null ? "Price unavailable" : priceGbp(x.price, 4);
+    var ch = x.change == null ? "24h Unavailable" : (x.change >= 0 ? "+" : "") + num(x.change, 2) + "% 24h";
+    var chCls = x.change == null ? "mt-m" : x.change > 0 ? "mt-g" : x.change < 0 ? "mt-r" : "mt-a";
+    var vCls = x.verdict === "BUY" ? "mt-g" : (x.verdict === "NO-GO" || x.verdict === "BANK") ? "mt-r" : "mt-a";
+    var nav = surface === "market"
+      ? '<button type="button" class="connected-nav" data-action="connected-scout-row" data-ticker="' + esc(x.ticker) + '" aria-label="Back to the ' + esc(x.ticker) + ' row in Scout">\u2190 Scout row</button>'
+      : '<button type="button" class="connected-nav" data-action="connected-open-market" data-ticker="' + esc(x.ticker) + '" aria-label="Open ' + esc(x.ticker) + ' in Market">Open Market \u203a</button>';
+    return '<div class="connected-truth" data-connected-truth="' + esc(x.ticker) + '">' +
+      '<span class="ct-main"><b>' + esc(x.ticker) + '</b> ' + esc(px) +
+      ' <span class="' + chCls + '">' + esc(ch) + '</span> \u00b7 <b class="' + vCls + '">' + esc(x.verdict) + '</b>' +
+      ' \u00b7 Climate <b class="ct-climate ct-' + x.climateTone + '">' + esc(x.climate) + '</b>' +
+      (x.scoutBias ? ' \u00b7 Scout bias ' + esc(x.scoutBias) : '') + '</span>' +
+      '<span class="ct-ages">Quote ' + esc(x.quoteAge) + ' \u00b7 Evidence ' + esc(x.evidenceAge) +
+      ' \u00b7 Climate ' + esc(x.climateAge) + ' \u00b7 ' + esc(x.source) +
+      (x.manual ? ' \u00b7 <b class="mt-a">Manual override</b>' : '') + '</span>' + nav + '</div>';
+  }
+  function connectedManualBannerHtml(ticker) {
+    var t = String(ticker || state.settings.coinTicker || "").toUpperCase();
+    var m = triageBook(t).market || {};
+    if (!connectedManual(m)) return "";
+    return '<div class="connected-manual" role="status">Manual override on ' + esc(t) +
+      ' \u2014 edited numbers, not fetched stats, in Scout and Market. ' +
+      '<button type="button" data-action="connected-fetch-reset" data-ticker="' + esc(t) +
+      '">Reset to fetched values (Fetch)</button></div>';
+  }
+  function connectedExpandedHtml(r) {
+    if (!r || !r.pair) return "";
+    return connectedTruthHtml(r.pair.ticker, "scout", r) + connectedManualBannerHtml(r.pair.ticker);
   }
 
   function verifyScoutPeek(live,book,beforeFetchedAt){
@@ -7122,12 +7237,15 @@
     var invalid=!!(c.broken||o.code==='INVALIDATED');
     var pressured=!!(t.tideDown||t.hourTrend==='DOWN'||o.code==='PRESSURE');
     var supportive=!!(usable&&!invalid&&!pressured&&c.hl&&c.ema&&c.prices&&c.prices.length&&Number(c.prices[c.prices.length-1])>Number(c.ema[c.ema.length-1]));
-    var status=!usable?'UNKNOWN':invalid||pressured?'FRAGILE':supportive?'SUPPORTIVE':'BALANCED';
-    var tone=status==='SUPPORTIVE'?'good':status==='FRAGILE'?'bad':status==='BALANCED'?'mid':'unknown';
+    /* CONNECTED-1: the same status function Scout reads. No climate
+       context for this coin = Unavailable, never an invented status. */
+    var connectedClimate=connectedClimateStatus({usable:usable,hasClimateCtx:connectedHasClimateCtx(state.market),invalid:invalid,pressured:pressured,supportive:supportive});
+    var status=connectedClimate.status==='Unavailable'?'UNKNOWN':connectedClimate.status;
+    var tone=connectedClimate.tone;
     var statusWord=status==='UNKNOWN'?'DATA GAP':status==='SUPPORTIVE'?'READABLE':status==='FRAGILE'?'OBSERVE':'OBSERVE';
     var subtitle,readout;
     if(status==='UNKNOWN'){
-      subtitle='The climate layer is withholding an interpretation until the completed hourly evidence is usable.';
+      subtitle='The climate layer is withholding an interpretation until the completed hourly evidence and climate context are usable.';
       readout='No structural conclusion is drawn. Fetch a fresh, consecutive hourly series; missing evidence is not treated as favourable or neutral.';
     }else if(status==='FRAGILE'){
       subtitle='Structure has weakened or directional pressure is still present; participation is checked separately.';
@@ -7198,7 +7316,7 @@
     var methodObserved=invalid?'Completed close broke the latest structure reference.':c.hl?'A higher low and completed close are retained as hourly observations.':'The current validated hourly series does not establish a confirmed turn.';
     var methodInterpreted=invalid?'The earlier watch is invalidated; no new continuation confirmation exists.':c1==='Watch invalidated'?'The continuation watch is invalidated; no new entry is inferred.':c1||'No continuation conclusion is available.';
     var methodPractical=invalid?'Re-observe the next completed hour. Do not promote this layer into a new plan.':'Use the climate as context, then read the existing Gates and ticket independently.';
-    return '<section class="market-climate climate-'+tone+'" aria-labelledby="market-climate-title"><header class="market-climate-head"><div><small class="market-climate-kicker">Coin climate · observation layer</small><h2 id="market-climate-title">Market climate</h2><p>'+esc(fresh.label||'Freshness unavailable')+' · '+esc(String(f.coin||state.settings.coinTicker).toUpperCase())+' / '+esc(String(state.settings.vsCurrency||'gbp').toUpperCase())+'</p></div><span class="market-climate-status climate-'+tone+'"><i></i>'+esc(status+' · '+statusWord)+'</span></header><p class="market-climate-subtitle">'+esc(subtitle)+'</p><div class="market-climate-track" aria-label="Climate continuum">'+trackHtml+'</div><div class="market-climate-readout"><b>What the data says</b><span>'+esc(readout)+'</span></div><div class="market-climate-meta"><span>Completed hour · '+esc(barLabel)+'</span><span>Freshness · '+esc(fresh.label||'unknown')+'</span><span>T1 / C1 · observation only</span></div><div class="market-climate-glance"><div class="market-climate-glance-head"><h3>'+esc(readingsTitle)+'</h3><small>No magic composite · inspect each dimension</small></div>'+marketClimateLayoutHtml(climateReadings,barLabel)+'</div><section class="climate-story" aria-label="Latest change and what it means"><div class="climate-story-head"><small>Latest observed change</small><b>'+esc(invalid?'Structure weakened during the completed hour':obsLabel)+'</b><p>'+esc(invalid?'Earlier watch evidence remains in history; it is not rewritten.':'This is a descriptive observation, not an automatic entry instruction.')+'</p></div><ol class="climate-story-steps"><li><small><i>1</i>Observed</small><p>'+esc(methodObserved)+'</p></li><li><small><i>2</i>Interpreted</small><p>'+esc(methodInterpreted)+'</p></li><li><small><i>3</i>Practical</small><p>'+esc(methodPractical)+'</p></li></ol><details class="climate-story-evidence"><summary>Evidence behind the climate<small>Reference · continuation · feed</small></summary><div class="climate-story-evidence-body"><div class="market-climate-data-grid">'+climateDataCell('Structure reference',ref)+climateDataCell('Continuation',c1)+climateDataCell('Feed',t.volReady?'Hourly volume usable'+(volumeSourceShort()?' · '+volumeSourceShort():''):'Check hourly feed')+'</div><p class="market-climate-footnote">Climate is a transparent descriptive layer. It does not change the existing engine, risk, sizing, plan, Journal or order behaviour. If evidence is stale or incomplete, the correct state is Unknown.</p></div></details></section><div class="market-climate-actions"><button type="button" class="btn secondary" data-action="cd-why">Open entry Gates separately</button><span>Climate explains the environment · Gates evaluate the ticket</span></div></section>';
+    return '<section class="market-climate climate-'+tone+'" aria-labelledby="market-climate-title"><header class="market-climate-head"><div><small class="market-climate-kicker">Coin climate · observation layer</small><h2 id="market-climate-title">Market climate</h2><p>'+esc(fresh.label||'Freshness unavailable')+' · '+esc(String(f.coin||state.settings.coinTicker).toUpperCase())+' / '+esc(String(state.settings.vsCurrency||'gbp').toUpperCase())+'</p></div><span class="market-climate-status climate-'+tone+'"><i></i>'+esc((status==='UNKNOWN'?'Unavailable':status)+' · '+statusWord)+'</span></header><p class="market-climate-subtitle">'+esc(subtitle)+'</p><div class="market-climate-track" aria-label="Climate continuum">'+trackHtml+'</div><div class="market-climate-readout"><b>What the data says</b><span>'+esc(readout)+'</span></div><div class="market-climate-meta"><span>Completed hour · '+esc(barLabel)+'</span><span>Freshness · '+esc(fresh.label||'unknown')+'</span><span>T1 / C1 · observation only</span></div><div class="market-climate-glance"><div class="market-climate-glance-head"><h3>'+esc(readingsTitle)+'</h3><small>No magic composite · inspect each dimension</small></div>'+marketClimateLayoutHtml(climateReadings,barLabel)+'</div><section class="climate-story" aria-label="Latest change and what it means"><div class="climate-story-head"><small>Latest observed change</small><b>'+esc(invalid?'Structure weakened during the completed hour':obsLabel)+'</b><p>'+esc(invalid?'Earlier watch evidence remains in history; it is not rewritten.':'This is a descriptive observation, not an automatic entry instruction.')+'</p></div><ol class="climate-story-steps"><li><small><i>1</i>Observed</small><p>'+esc(methodObserved)+'</p></li><li><small><i>2</i>Interpreted</small><p>'+esc(methodInterpreted)+'</p></li><li><small><i>3</i>Practical</small><p>'+esc(methodPractical)+'</p></li></ol><details class="climate-story-evidence"><summary>Evidence behind the climate<small>Reference · continuation · feed</small></summary><div class="climate-story-evidence-body"><div class="market-climate-data-grid">'+climateDataCell('Structure reference',ref)+climateDataCell('Continuation',c1)+climateDataCell('Feed',t.volReady?'Hourly volume usable'+(volumeSourceShort()?' · '+volumeSourceShort():''):'Check hourly feed')+'</div><p class="market-climate-footnote">Climate is a transparent descriptive layer. It does not change the existing engine, risk, sizing, plan, Journal or order behaviour. If evidence is stale or incomplete, the correct state is Unknown.</p></div></details></section><div class="market-climate-actions"><button type="button" class="btn secondary" data-action="cd-why">Open entry Gates separately</button><span>Climate explains the environment · Gates evaluate the ticket</span></div></section>';
   }
   function cdMismatch(f){var entry=Number(state.sizer.entry),quote=Number(f.t.price);return f.fresh.kind!=='sample'&&!f.fresh.stale&&entry>0&&quote>0&&Math.abs(entry/quote-1)>.15;}
   function cdChartOptions(c,ticket,include){var low=Math.min.apply(null,c.prices),high=Math.max.apply(null,c.prices),all=[];['entry','stop','target'].forEach(function(k){var v=Number(ticket[k]);if(v>0&&isFinite(v))all.push({v:v,label:k,col:k==='stop'?'#f397a5':k==='target'?'#b6d68e':'#d8dfe8'});});return {levels:include?all:all.filter(function(l){return l.v>=low&&l.v<=high;}),excluded:include?[]:all.filter(function(l){return l.v<low||l.v>high;})};}
@@ -11965,7 +12083,7 @@
     /* MARKET-TRUE-1 (v10): verdict + Climate first. Empty Weekly, Prediction
        dashboard and duplicate Derivatives panels removed from the tab. */
     var climateTab=marketClimateHtml(f);
-    return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+cdDecision(f)+climateTab+marketStatCellsHtml(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · heuristic score '+(t.composite==null?'unavailable':num(t.composite,1)+' (context only, not a gate)'))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
+    return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+connectedTruthHtml(state.settings.coinTicker,'market')+connectedManualBannerHtml(state.settings.coinTicker)+cdDecision(f)+climateTab+marketStatCellsHtml(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · heuristic score '+(t.composite==null?'unavailable':num(t.composite,1)+' (context only, not a gate)'))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
   }
   
   function renderTrend() {
@@ -12829,8 +12947,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Connected: Scout + Market (v11)",
+          "<p class=\"update-when\">Latest. Scout and Market are now <b>one coin, two views</b>: the same truth line on both tabs (coin, price, 24h, verdict, Climate, and Quote / Evidence / Climate ages with source), computed once from the same data so the tabs cannot drift. There is <b>one Climate meaning</b> — Scout's LOOK/WAIT is renamed <b>Scout bias</b>, and the Market Climate status (SUPPORTIVE / BALANCED / FRAGILE, or honestly <b>Unavailable</b> when that coin has no climate context) shows in Scout for the open and expanded coin. <b>Open Market \u203a</b> in Scout and <b>\u2190 Scout row</b> in Market jump between the same coin, highlighted. Refreshing anywhere — Scout, inspector or Market Fetch — writes through one path and updates both tabs. A <b>manual override is flagged in both tabs</b> with Fetch to reset, and switching coin or tab never loses or resurrects it silently. No gate, sizing, fee or missing-evidence rule changed.</p>", true) +
         manualSec("26 Dec 2026 — Market true stats + colours (v10)",
-          "<p class=\"update-when\">Latest. Market tab rebuilt: verdict and Climate first, empty Weekly / Prediction / duplicate Derivatives panels removed. Rolling 24h means the same for CoinGecko and Yahoo, missing changes show Unavailable (never 0%), GBP changes only, every stat coloured and tappable with definition, source and age, open interest labelled all-contracts, and the heuristic score no longer blocks entries. Adjust numbers is labelled manual override with Fetch to reset.</p>", true) +
+          "<p class=\"update-when\">Market tab rebuilt: verdict and Climate first, empty Weekly / Prediction / duplicate Derivatives panels removed. Rolling 24h means the same for CoinGecko and Yahoo, missing changes show Unavailable (never 0%), GBP changes only, every stat coloured and tappable with definition, source and age, open interest labelled all-contracts, and the heuristic score no longer blocks entries. Adjust numbers is labelled manual override with Fetch to reset.</p>", true) +
         manualSec("26 Dec 2026 — Ultra-minimal top (v9.11)",
           "<p class=\"update-when\">Previous pass. Layout only — coin rows unchanged, no gate, sizing or journal rule changed.</p>" +
           "<p>The top is squeezed to <b>three slim lines</b>: the money / ticket / Train line is now a tiny muted line at the <b>very top</b>, then the tabs, then one Scout status line with search, refresh and menu icons. The Scout title, background wording, alert count and settings line moved <b>behind the ⋯ menu</b> — nothing was removed. Gaps in the header are squeezed; <b>coin rows keep their exact spacing and text</b>.</p>", true) +
@@ -13503,7 +13623,7 @@
       else if(!cl.hourOk){why=String(cl.hour||'hour warm').toLowerCase();out.word=why;out.k='warn';}
       else if(!cl.tideOk){why='the tide is down';out.word='tide down';out.k='warn';}
       else{why=(loc||'cheaper half')+' of today, hour cool and tide up';out.word=(loc||'cheaper half').toLowerCase();out.k='ok';}
-      out.title='Timing gate\'s climate read, from the candles this row already holds: '+why+'.'
+      out.title='Scout bias inputs (Timing gate read), from the candles this row already holds: '+why+'.'
         +(out.k==='warn'&&mid>0?' Wait for a dip toward '+fmtWatchPx(mid)+'.':'')
         +' The ticket, account and plan gates still run in Market.';
       if(vs!=null){
@@ -15663,6 +15783,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         if(ev.hourlyFeed)m.hourlyFeed=ev.hourlyFeed;
         if(ev.atrDataVersion===2){m.atrHourly=Number(ev.atrHourly)||0;m.atrDataVersion=2;}
         m.evidenceAt=row.evidence_at;
+        delete m.manualAt; /* CONNECTED-1: fresh evidence replaces hand-edited numbers */
         m.lastFetchedAt=row.evidence_at;
         m.source=ev.source||'Server cache';
         m.scoutPeekStatus='success';m.scoutPeekStatusAt=row.evidence_at;
@@ -16289,6 +16410,10 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
         }
       }
       window.scrollTo(0,savedScroll);
+      if (page === "scout" && connectedScoutJump) {
+        var jumpTicker = connectedScoutJump; connectedScoutJump = "";
+        scoutJumpToCoin(jumpTicker);
+      }
     } catch (err) {
       main.innerHTML = '<p class="toast-error">Screen failed to draw: ' + esc(err && err.message ? err.message : String(err)) + "</p>";
     }
@@ -16679,6 +16804,23 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     } else if (action === "filter-coin") {
       filterCoin = btn.getAttribute("data-tag") || "";
       render();
+    } else if (action === "connected-open-market") {
+      /* CONNECTED-1: Scout -> Market for that coin; both tabs follow. */
+      var cmTicker = btn.getAttribute("data-ticker");
+      if (triageSheet) triageClose();
+      if (cmTicker) applyPair(cmTicker);
+      page = "market"; errorMsg = ""; render(); maybeRefreshLive();
+    } else if (action === "connected-scout-row") {
+      /* CONNECTED-1: Market -> back to that coin's highlighted Scout row. */
+      connectedScoutJump = btn.getAttribute("data-ticker") || state.settings.coinTicker;
+      triageSelected = connectedScoutJump;
+      page = "scout"; errorMsg = ""; render();
+    } else if (action === "connected-fetch-reset") {
+      /* CONNECTED-1: Fetch reset clears the manual override in both tabs
+         (active coin via Market Fetch, other coins via Scout peek). */
+      var crTicker = btn.getAttribute("data-ticker");
+      if (crTicker && crTicker === state.settings.coinTicker) runLiveFetch();
+      else if (crTicker) enqueueScoutPeek(crTicker);
     } else if (action === "switch-coin") {
       applyPair(btn.getAttribute("data-ticker"));
     } else if (action === "open-watchlist") {
@@ -17065,39 +17207,14 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
             errorMsg = "Fetch returned no usable data — last good evidence kept.";
             return;
           }
-          if (payload.market && Number(payload.market.price) > 0) {
-            Object.assign(state.market, payload.market, {
-              lastFetchedAt: new Date().toISOString(),
-              source: payload.source || payload.market.source || "CoinGecko"
-            });
-          } else if (Number(payload.price) > 0) {
-            Object.assign(state.market, payload, { lastFetchedAt: new Date().toISOString() });
-          } else {
-            state.market.lastFetchedAt = new Date().toISOString();
+          /* CONNECTED-1: Market Fetch writes through the same single
+             path as a Scout peek/inspector refresh, so the book, the
+             active state, Scout and Market all update together and a
+             manual override clears in both tabs. */
+          if (!applyPeekToBook(want, payload, "CoinGecko")) {
+            errorMsg = "Fetch returned no usable data \u2014 last good evidence kept.";
+            return;
           }
-          if (payload.market && Array.isArray(payload.market.hourlyOhlc) && payload.market.hourlyOhlc.length) {
-            state.market.hourlyOhlc = payload.market.hourlyOhlc.slice(-168);
-          }
-          if (payload.market && payload.market.hourTrendSupport) state.market.hourTrendSupport = payload.market.hourTrendSupport;
-          if (payload.market && payload.market.swing4h) state.market.swing4h = payload.market.swing4h;
-          var closes = payload.closes || [];
-          if (closes.length) {
-            var norm = normalizeCloses(closes);
-            if (norm.length >= 14) { state.closes = norm; if (payload.dailyMeta) state.market.dailyMeta = payload.dailyMeta; }
-          }
-          if (payload.atrDataVersion === 2) {
-            state.market.atr14 = Number(payload.atr14) || state.market.atr14 || 0;
-            state.market.atrDataVersion = 2;
-            state.market.atrHourly = Number(payload.atrHourly) || 0;
-          }
-          if (payload.market && payload.market.hourlyFeed) state.market.hourlyFeed = payload.market.hourlyFeed;
-          if (payload.market && payload.market.climateCtx) state.market.climateCtx = payload.market.climateCtx;
-          if (payload.hourly && payload.hourly.length >= 15) {
-            state.hourly = payload.hourly.slice(-216);
-            if (payload.hourlyVolumes && payload.hourlyVolumes.length) state.hourlyVolumes = payload.hourlyVolumes.slice(-168);
-            if (payload.hourlyAts && payload.hourlyAts.length) state.hourlyAts = payload.hourlyAts.slice(-216);
-          }
-          state.market.evidenceAt = state.market.lastFetchedAt;
           save();
         } finally {
           fetchDone();
@@ -17560,7 +17677,7 @@ function triageUnfoldHtml(r, o){
       '<div class="tq-facts"><div><small>Observed cue</small><b>' + esc(m.evidence) + '</b></div>' +
         '<div><small>What to do next</small><b>' + esc(m.next) + '</b></div></div>' +
     '</section>';
-  return '<section class="triage-unfold" data-ticker="' + tk + '" aria-label="' + nm + ' record">' +
+  return '<section class="triage-unfold" data-ticker="' + tk + '" aria-label="' + nm + ' record">' + connectedExpandedHtml(r) +
     '<div class="triage-unfold-head"><span class="tq-who"><b>' + tk + '</b> · ' + esc(health) + '</span>' +
       '<button type="button" class="tq-ic' + (star ? ' on' : '') + '" data-action="triage-star" data-ticker="' + tk + '" aria-pressed="' + star + '" aria-label="' + (star ? 'Remove ' + tk + ' from shortlist' : 'Add ' + tk + ' to shortlist') + '">' + (star ? '★' : '☆') + '</button>' +
       '<button type="button" class="tq-ic' + (locked ? ' on' : '') + '" data-action="' + (locked ? 'triage-unlock' : 'triage-lock') + '" data-ticker="' + tk + '" aria-label="' + (locked ? 'Unlock for Sizer review' : 'Lock in Scout') + '">' + (locked ? '🔒' : '🔓') + '</button>' +
@@ -18105,7 +18222,7 @@ function triageUnfoldHtml(r, o){
         var chgCls=r.change>0?'up':r.change<0?'down':'';
         var tiles=['ticket','timing','account','plan'].map(function(k){var st=g.groups[k]||'none';return '<button type="button" class="uc-light '+gCls[st]+'" data-action="scout-gate" data-group="'+k+'" data-ticker="'+ticker+'" title="'+gWords[k]+': '+gMarks[st]+'" aria-label="'+gWords[k]+' gate '+gMarks[st]+' — show reasons"><i></i>'+shortW[k]+'</button>';}).join('');
         var sigLine='<div class="uc-l3"><span class="uc-sig"><b>'+esc(trend)+'</b> \u00b7 '+watch+'</span><span class="uc-meta">'+location+' \u00b7 '+esc(triageFreshShort(String(r.fresh&&r.fresh.label||'not checked')))+'</span>'+healthMarkup+'</div>';
-        var openPart=whyOpen?whyList+'<div class="uni-actions"><div class="triage-ledger-actions">'+starAction+lockAction+'<button type="button" class="triage-unified-open '+(locked?'locked':'')+'" data-action="triage-inspect" data-ticker="'+ticker+'" aria-label="'+(locked?'Research '+name:'Inspect '+name)+'">'+(locked?'Research':'Inspect')+'</button></div></div>':'';
+        var openPart=whyOpen?connectedExpandedHtml(r)+whyList+'<div class="uni-actions"><div class="triage-ledger-actions">'+starAction+lockAction+'<button type="button" class="triage-unified-open '+(locked?'locked':'')+'" data-action="triage-inspect" data-ticker="'+ticker+'" aria-label="'+(locked?'Research '+name:'Inspect '+name)+'">'+(locked?'Research':'Inspect')+'</button></div></div>':'';
         var head='<span class="uc-coin">'+ticker+'</span><span class="uc-price">'+esc(px)+'</span><span class="uc-chg '+chgCls+'">'+esc(change)+'</span>'+(dd?ddTagHtml(dd,c.ticker):'')+(dd?'':pfContextBadge(r))+(isResearchMode()?pfTimeframeBadge(r):'')+pfBreakoutBadge(r)+pfRecoveryBadge(r)+confBadgeHtml(r)+'<span class="uc-fill"></span>';   // BREAKOUT-MODE-1 + RECOVERY-MODE-1   // TIMEFRAME-ALIGNMENT-1 + SCAN-RESEARCH-1   // DEEP-DIP-1 tag + PORTFOLIO-UPGRADES-1 context badge + TIMEFRAME-ALIGNMENT-1 + BREAKOUT-MODE-1 + CONFLUENCE-1
         var cls='triage-unified-row triage-combined-row uni-card uv2 uv2-'+rowStyle+' verdict-'+vc+(whyOpen?' uv2-open':'')+' '+(triageSelected===c.ticker?'selected ':'')+(locked?'locked':'')+(triageEdit?' triage-editing':'')+(isBreakoutRow(r)?' breakout-row':'');
         var open='<article class="'+cls+'" data-ticker="'+ticker+'" data-action="scout-why" aria-expanded="'+whyOpen+'">';
@@ -18114,7 +18231,7 @@ function triageUnfoldHtml(r, o){
           /* SCOUT-UNIFIED-ROWS-1 · presentation only, all engines/badges unchanged. */
           var rowBadges=(dd?ddTagHtml(dd,c.ticker):pfContextBadge(r))+(isResearchMode()?pfTimeframeBadge(r):'')+pfBreakoutBadge(r)+pfRecoveryBadge(r)+confBadgeHtml(r);
           var rowExtra=(vw==='BUY'?nsOddsLine(c.ticker):'')+nsPlanRowLine(c.ticker)+(isResearchMode()?tdTideLine(c.ticker):'')+teRowLine(g);
-          var rowContext=whyOpen?'<div class="su-expanded">'+whyList+'<div class="su-groups">'+tiles+'</div>'+rowExtra+'<div class="su-context">'+sigLine+lockNote+'</div><div class="uni-actions"><div class="triage-ledger-actions">'+starAction+lockAction+'<button type="button" class="triage-unified-open '+(locked?'locked':'')+'" data-action="triage-inspect" data-ticker="'+ticker+'" aria-label="'+(locked?'Research '+name:'Inspect '+name)+'">'+(locked?'Research':'Inspect')+'</button></div></div></div>':'';
+          var rowContext=whyOpen?'<div class="su-expanded">'+connectedExpandedHtml(r)+whyList+'<div class="su-groups">'+tiles+'</div>'+rowExtra+'<div class="su-context">'+sigLine+lockNote+'</div><div class="uni-actions"><div class="triage-ledger-actions">'+starAction+lockAction+'<button type="button" class="triage-unified-open '+(locked?'locked':'')+'" data-action="triage-inspect" data-ticker="'+ticker+'" aria-label="'+(locked?'Research '+name:'Inspect '+name)+'">'+(locked?'Research':'Inspect')+'</button></div></div></div>':'';
           return '<article class="'+cls+' scout-unified-minimal'+(state.settings.scoutRowDensity==='ultra'?' su-ultra':'')+'" data-ticker="'+ticker+'">'+
             '<div class="su-top">'+(triageEdit?removeAction:'')+'<button type="button" class="su-toggle" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'" aria-label="'+(whyOpen?'Collapse ':'Expand ')+ticker+' details"><span class="uc-coin">'+ticker+'</span><span class="uc-price">'+esc(px)+'</span><span class="uc-chg '+chgCls+'">'+esc(change)+'</span><span class="su-caret" aria-hidden="true">'+(whyOpen?'−':'⌄')+'</span></button><button type="button" class="verdict '+vc+' su-verdict" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+esc(vw)+'</button></div>'+
             '<button type="button" class="su-reason su-reason-button" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+esc(g.why||'Not evaluated')+'</button>'+
@@ -18130,7 +18247,7 @@ function triageUnfoldHtml(r, o){
       }
       return '<article class="triage-unified-row triage-combined-row uni-card verdict-'+vc+' '+(triageSelected===c.ticker?'selected ':'')+(locked?'locked':'')+(triageEdit?' triage-editing':'')+'" data-ticker="'+ticker+'">'+
         '<div class="uni-decision"><span class="verdict '+vc+'">'+vw+'</span><span class="reason">'+(teChipsHtml(g)||esc(g.why||'Not evaluated'))+'</span><span role="button" tabindex="0" class="why-link" data-action="scout-why" data-ticker="'+ticker+'" aria-expanded="'+whyOpen+'">'+(whyOpen?'Close':'Why?')+'</span></div>'+
-        '<div class="uni-strip">'+strip+'</div>'+scoutRecovery.html(r)+(vw==='BUY'?nsOddsLine(c.ticker):'')+nsPlanRowLine(c.ticker)+(isResearchMode()?tdTideLine(c.ticker):'')+teRowLine(g)+whyList+
+        '<div class="uni-strip">'+strip+'</div>'+scoutRecovery.html(r)+(vw==='BUY'?nsOddsLine(c.ticker):'')+nsPlanRowLine(c.ticker)+(isResearchMode()?tdTideLine(c.ticker):'')+teRowLine(g)+(whyOpen?connectedExpandedHtml(r):'')+whyList+
         '<div class="uni-body">'+
           '<div class="uni-identity"><div class="coin-row"><b>'+ticker+'</b><small>'+price+'</small></div>'+(locked?reason:'')+'</div>'+
           '<div class="uni-signal uni-signal-quiet"><b>'+esc(trend)+'</b><small>'+watch+'</small></div>'+
@@ -18159,7 +18276,7 @@ function triageUnfoldHtml(r, o){
     var trend = r.scanStatus === "failed" ? "Outdated"
       : r.scanStatus && r.scanStatus !== "done" ? "Refreshing…"
       : r.context.ready ? (r.observation.trend || "Observed") : "Unknown";
-    return '<div class="triage-row-detail">' +
+    return '<div class="triage-row-detail">' + connectedExpandedHtml(r) +
       '<p class="triage-detail-note">' + scoutCueMarkup(r.watch || "") + '</p>' +
       (lock ? '<p class="triage-detail-note">🔒 ' + esc(lock.reason || "Locked") + '</p>' : "") +
       (r.mismatch ? '<p class="triage-detail-note">Draft entry is more than 15% away from the fetched price.</p>' : "") +
@@ -18331,7 +18448,7 @@ function triageUnfoldHtml(r, o){
       '</div>';
       return '<section class="triage-page triage-compact-page'+(triageFocusHeaderMode==='auto'?' foldable':'')+'">'+
         '<div id="triage-scrim" hidden data-action="triage-close"></div>'+
-        whisperBar+scoutAlertBarHtml()+
+        whisperBar+'<div id="connected-truth-host">'+connectedTruthHtml(state.settings.coinTicker,'scout')+connectedManualBannerHtml(state.settings.coinTicker)+'</div>'+scoutAlertBarHtml()+
         '<div class="triage-toast-row" id="triage-toast-row"'+((watchlistToast||triageRemoved)?'':' hidden')+'>'+
           '<p id="triage-toast" class="triage-toast" role="status" aria-live="polite">'+esc(watchlistToast||'')+'</p>'+
           '<button id="triage-undo-remove" type="button" data-action="triage-undo"'+(triageRemoved?'':' hidden')+'>Undo</button>'+
@@ -18345,7 +18462,7 @@ function triageUnfoldHtml(r, o){
         '<p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and runs one coin at a time. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p>'+
         triageFocusOverlayHtml()+'</section>';
     }
-    return '<section class="triage-page"><div id="triage-scrim" hidden data-action="triage-close"></div>'+head+countCache+'<div class="triage-layout"><section class="triage-scanner">'+tools+status+'<div class="triage-columns"><span>Coin / price</span><span>Signal / evidence</span><span>24h / location</span><span>Evidence health</span><span></span></div><div id="triage-rows" tabindex="0" aria-label="Scout coin records"></div><footer id="triage-result-count"></footer></section><div id="triage-inspector-host"></div></div><p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and runs one coin at a time. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p></section>';
+    return '<section class="triage-page"><div id="triage-scrim" hidden data-action="triage-close"></div>'+head+'<div id="connected-truth-host">'+connectedTruthHtml(state.settings.coinTicker,'scout')+connectedManualBannerHtml(state.settings.coinTicker)+'</div>'+countCache+'<div class="triage-layout"><section class="triage-scanner">'+tools+status+'<div class="triage-columns"><span>Coin / price</span><span>Signal / evidence</span><span>24h / location</span><span>Evidence health</span><span></span></div><div id="triage-rows" tabindex="0" aria-label="Scout coin records"></div><footer id="triage-result-count"></footer></section><div id="triage-inspector-host"></div></div><p class="triage-footnote">Shortlist is a convenience view over the same saved records; it does not create a second library. Refresh is manual and runs one coin at a time. Evidence is read-only. Manual Scout locks are independent of Journal history; a locked coin cannot use the Sizer Open handoff until it is explicitly unlocked, while Market remains available for research.</p></section>';
   }
   function triageUpdate(record){
     if(page!=='scout'||!document.getElementById('triage-rows'))return;
@@ -18367,6 +18484,7 @@ function triageUnfoldHtml(r, o){
       else delete scoutJumpUntil[t];
     });
     var refreshProgressHost=document.getElementById('scout-refresh-progress-host');if(refreshProgressHost)refreshProgressHost.innerHTML=scoutRefreshProgressHtml();
+    var connectedHost=document.getElementById('connected-truth-host');if(connectedHost)connectedHost.innerHTML=connectedTruthHtml(state.settings.coinTicker,'scout')+connectedManualBannerHtml(state.settings.coinTicker);
     var toastEl=document.getElementById('triage-toast');
     if(toastEl){toastEl.textContent=watchlistToast||'';}
     var toastRow=document.getElementById('triage-toast-row');
@@ -18545,6 +18663,7 @@ function triageUnfoldHtml(r, o){
         '<span class="triage-record-chip info">Read-only</span>'+
         (lock?triageToneChip('warn','🔒 Locked · Sizer guarded','triage-record-chip'):'')+
       '</div>'+
+      connectedExpandedHtml(r)+
       '<div class="triage-record-hyp"><small>Hypothesis</small><b>'+esc(hypothesis)+'</b></div>'+
       '<div class="triage-record-body" id="triage-record-body">'+
         (triageRecordJump?jumpHtml:

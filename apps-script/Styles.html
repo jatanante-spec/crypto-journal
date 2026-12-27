@@ -12689,4 +12689,14 @@ body.command-strip-mode #main .triage-compact-page .triage-layout{margin-top:2px
 .repair-panel .repair-note{border-left-color:var(--yellow);background:var(--yellow-bg)}
 .repair-cell{background:var(--panel);border-color:var(--line)}
 .repair-cell input{accent-color:var(--yellow)}
+/* CONNECTED-1 (v11): one slim truth line, same on Scout and Market.
+   Coin rows keep their existing layout; this only styles the new line. */
+.connected-truth{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;margin:4px 0;padding:5px 8px;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:11px;line-height:1.35}
+.connected-truth .ct-main{font-weight:600}
+.connected-truth .ct-ages{color:var(--muted)}
+.connected-truth .ct-good{color:var(--green)!important}.connected-truth .ct-bad{color:var(--red)!important}
+.connected-truth .ct-mid{color:var(--yellow)!important}.connected-truth .ct-unknown{color:var(--muted)!important}
+.connected-truth .connected-nav{margin-left:auto;min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:transparent;color:var(--text);font-size:11px;font-weight:700;cursor:pointer}
+.connected-manual{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:4px 0;padding:5px 8px;border:1px solid var(--yellow);border-radius:10px;background:var(--yellow-bg);color:var(--text);font-size:11px;line-height:1.35}
+.connected-manual button{min-height:28px;padding:2px 8px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--text);font-size:11px;font-weight:700;cursor:pointer}
 </style>
