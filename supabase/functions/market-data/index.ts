@@ -1021,52 +1021,141 @@ function cpVsBtc_(coin, btc) {
     at: new Date(pairs[pairs.length - 1].t).toISOString(),
     source: "Coinbase " + coin.product + " vs " + btc.product + " daily" };
 }
-function cpOkxPositioning_(ticker) {
+/* POSITIONING-FALLBACK-1 (v21): one failed call must not blank the whole
+   reading. Each provider's funding / history / OI / long-short calls are
+   settled separately; funding alone is a valid reading. Provider chain
+   OKX -> Bybit -> Binance, first provider with a real funding rate wins,
+   source labelled, never blended. Same payload shape the v12 stat cells
+   and Climate Positioning already read (one fetch, reused everywhere). */
+function cpFundingStats_(funding, histRows) {
+  const hist = histRows.map(function (x) { return x.v; });
+  const histTimes = histRows.map(function (x) { return x.t; }).filter(function (t) { return isFinite(t) && t > 0; }).sort(function (a, b) { return a - b; });
+  let fundingZ = null;
+  if (hist.length >= 20) {
+    const mean = hist.reduce(function (a, b) { return a + b; }, 0) / hist.length;
+    const sd = Math.sqrt(hist.reduce(function (a, b) { return a + (b - mean) ** 2; }, 0) / hist.length);
+    if (sd > 0) fundingZ = (funding - mean) / sd;
+  }
+  let intervalH = null;
+  if (histTimes.length >= 3) {
+    const diffs = [];
+    for (let i = 1; i < histTimes.length; i++) { const d = (histTimes[i] - histTimes[i - 1]) / 3600000; if (d > 0 && d <= 24) diffs.push(d); }
+    if (diffs.length) { diffs.sort(function (a, b) { return a - b; }); intervalH = diffs[Math.floor(diffs.length / 2)]; }
+  }
+  return { fundingAvg: hist.length ? hist.reduce(function (a, b) { return a + b; }, 0) / hist.length : null,
+    fundingN: hist.length, fundingZ: fundingZ,
+    fundingHistFrom: histTimes.length ? new Date(histTimes[0]).toISOString() : null,
+    fundingHistTo: histTimes.length ? new Date(histTimes[histTimes.length - 1]).toISOString() : null,
+    intervalH: intervalH };
+}
+function cpOiStats_(oi) { // [[tsMs, usdOrUnits]] ascending; change is unitless
+  if (!oi.length) return { oiUsd: null, oiChg24: null, oiAt: null };
+  const lastOi = oi[oi.length - 1];
+  const dayAgo = oi.filter(function (r) { return Math.abs(r[0] - (lastOi[0] - 86400000)) <= 5400000; })
+    .sort(function (a, b) { return Math.abs(a[0] - (lastOi[0] - 86400000)) - Math.abs(b[0] - (lastOi[0] - 86400000)); })[0];
+  return { oiUsd: lastOi[1], oiAt: new Date(lastOi[0]).toISOString(),
+    oiChg24: dayAgo ? (lastOi[1] / dayAgo[1] - 1) * 100 : null };
+}
+function cpLsPct_(longPct, atMs) {
+  if (!(longPct > 0 && longPct < 100) || !(atMs > 0)) return null;
+  if (atMs + 3600000 > Date.now()) return null; // completed hour only
+  return { ratio: longPct / (100 - longPct), longPct: longPct, at: new Date(atMs).toISOString() };
+}
+async function cpOkxPositioning_(ticker) {
   const inst = ticker + "-USDT-SWAP", base = "https://www.okx.com/api/v5/";
-  return cpCached_("cp_okx_" + inst, 300, async function () {
-    const all = await Promise.all([
-      cpJson_(base + "public/funding-rate?instId=" + encodeURIComponent(inst), 5000),
-      cpJson_(base + "public/funding-rate-history?instId=" + encodeURIComponent(inst) + "&limit=90", 5000),
-      cpJson_(base + "rubik/stat/contracts/open-interest-volume?ccy=" + encodeURIComponent(ticker) + "&period=1H", 5000),
-    ]);
-    const extras = await Promise.allSettled([
-      cpJson_(base + "rubik/stat/contracts/long-short-account-ratio-contract?instId=" + encodeURIComponent(inst) + "&period=1H", 5000),
-      cpJson_(base + "rubik/stat/contracts/long-short-account-ratio-contract-top-trader?instId=" + encodeURIComponent(inst) + "&period=1H", 5000),
-    ]);
-    const fr = all[0] && all[0].code === "0" && all[0].data && all[0].data[0];
-    if (!fr || fr.instId !== inst) throw new Error("OKX funding unavailable for " + inst);
-    const funding = Number(fr.fundingRate) * 100;
-    if (!isFinite(funding)) throw new Error("OKX funding invalid");
-    const histRows = (all[1] && all[1].code === "0" && all[1].data || [])
-      .map(function (x) { return { v: Number(x.realizedRate) * 100, t: Number(x.fundingTime) }; })
-      .filter(function (x) { return isFinite(x.v); });
-    const hist = histRows.map(function (x) { return x.v; });
-    const histTimes = histRows.map(function (x) { return x.t; }).filter(function (t) { return isFinite(t) && t > 0; });
-    let fundingZ = null;
-    if (hist.length >= 20) {
-      const mean = hist.reduce(function (a, b) { return a + b; }, 0) / hist.length;
-      const sd = Math.sqrt(hist.reduce(function (a, b) { return a + (b - mean) ** 2; }, 0) / hist.length);
-      if (sd > 0) fundingZ = (funding - mean) / sd;
+  const r = await Promise.allSettled([
+    cpJson_(base + "public/funding-rate?instId=" + encodeURIComponent(inst), 5000),
+    cpJson_(base + "public/funding-rate-history?instId=" + encodeURIComponent(inst) + "&limit=90", 5000),
+    cpJson_(base + "rubik/stat/contracts/open-interest-volume?ccy=" + encodeURIComponent(ticker) + "&period=1H", 5000),
+    cpJson_(base + "rubik/stat/contracts/long-short-account-ratio-contract?instId=" + encodeURIComponent(inst) + "&period=1H", 5000),
+    cpJson_(base + "rubik/stat/contracts/long-short-account-ratio-contract-top-trader?instId=" + encodeURIComponent(inst) + "&period=1H", 5000),
+  ]);
+  const val = function (i) { return r[i].status === "fulfilled" ? r[i].value : null; };
+  const fr = val(0) && val(0).code === "0" && val(0).data && val(0).data[0];
+  if (!fr || fr.instId !== inst) throw new Error("OKX funding unavailable for " + inst);
+  const funding = Number(fr.fundingRate) * 100;
+  if (!isFinite(funding)) throw new Error("OKX funding invalid");
+  const histRows = (val(1) && val(1).code === "0" && val(1).data || [])
+    .map(function (x) { return { v: Number(x.realizedRate) * 100, t: Number(x.fundingTime) }; })
+    .filter(function (x) { return isFinite(x.v); });
+  const oi = (val(2) && val(2).code === "0" && val(2).data || []).map(function (x) { return [Number(x[0]), Number(x[1])]; })
+    .filter(function (x) { return isFinite(x[0]) && x[1] > 0; }).sort(function (a, b) { return a[0] - b[0]; });
+  const stats = cpFundingStats_(funding, histRows), oiStats = cpOiStats_(oi);
+  const interval = (Number(fr.nextFundingTime) - Number(fr.fundingTime)) / 3600000;
+  return Object.assign({ funding: funding, lsCrowd: cpLsRow_(val(3)), lsTop: cpLsRow_(val(4)),
+    at: new Date(Number(fr.ts) || Date.now()).toISOString(), source: "OKX " + inst, provider: "OKX",
+    oiScope: "all " + ticker + " contracts (OKX Rubik), not only " + inst }, stats, oiStats,
+    { intervalH: interval > 0 && interval <= 24 ? interval : (stats.intervalH || 8) });
+}
+async function cpBybitPositioning_(ticker) {
+  const sym = ticker + "USDT", base = "https://api.bybit.com/v5/market/";
+  const r = await Promise.allSettled([
+    cpJson_(base + "tickers?category=linear&symbol=" + encodeURIComponent(sym), 5000),
+    cpJson_(base + "funding/history?category=linear&symbol=" + encodeURIComponent(sym) + "&limit=90", 5000),
+    cpJson_(base + "open-interest?category=linear&symbol=" + encodeURIComponent(sym) + "&intervalTime=1h&limit=25", 5000),
+    cpJson_(base + "account-ratio?category=linear&symbol=" + encodeURIComponent(sym) + "&period=1h&limit=5", 5000),
+  ]);
+  const val = function (i) { return r[i].status === "fulfilled" ? r[i].value : null; };
+  const list = function (j) { return j && j.retCode === 0 && j.result && Array.isArray(j.result.list) ? j.result.list : []; };
+  const tk = list(val(0))[0];
+  if (!tk || tk.symbol !== sym) throw new Error("Bybit funding unavailable for " + sym);
+  const funding = Number(tk.fundingRate) * 100;
+  if (!isFinite(funding)) throw new Error("Bybit funding invalid");
+  const histRows = list(val(1)).map(function (x) { return { v: Number(x.fundingRate) * 100, t: Number(x.fundingRateTimestamp) }; })
+    .filter(function (x) { return isFinite(x.v); });
+  const oiUnits = list(val(2)).map(function (x) { return [Number(x.timestamp), Number(x.openInterest)]; })
+    .filter(function (x) { return isFinite(x[0]) && x[1] > 0; }).sort(function (a, b) { return a[0] - b[0]; });
+  const oiStats = cpOiStats_(oiUnits);
+  const oiValue = Number(tk.openInterestValue);
+  if (oiValue > 0) oiStats.oiUsd = oiValue; // USD value now; 24h change from coin-unit history
+  const lsRow = list(val(3)).map(function (x) { return [Number(x.timestamp), Number(x.buyRatio) * 100]; })
+    .filter(function (x) { return isFinite(x[0]) && x[1] > 0; }).sort(function (a, b) { return b[0] - a[0]; })[0];
+  const stats = cpFundingStats_(funding, histRows);
+  return Object.assign({ funding: funding, lsCrowd: lsRow ? cpLsPct_(lsRow[1], lsRow[0]) : null, lsTop: null,
+    at: new Date().toISOString(), source: "Bybit " + sym, provider: "Bybit",
+    oiScope: "Bybit " + sym + " linear perpetual only" }, stats, oiStats,
+    { intervalH: stats.intervalH || 8 });
+}
+async function cpBinancePositioning_(ticker) {
+  const sym = ticker + "USDT", base = "https://fapi.binance.com/";
+  const r = await Promise.allSettled([
+    cpJson_(base + "fapi/v1/premiumIndex?symbol=" + encodeURIComponent(sym), 5000),
+    cpJson_(base + "fapi/v1/fundingRate?symbol=" + encodeURIComponent(sym) + "&limit=90", 5000),
+    cpJson_(base + "futures/data/openInterestHist?symbol=" + encodeURIComponent(sym) + "&period=1h&limit=25", 5000),
+    cpJson_(base + "futures/data/globalLongShortAccountRatio?symbol=" + encodeURIComponent(sym) + "&period=1h&limit=5", 5000),
+    cpJson_(base + "futures/data/topLongShortAccountRatio?symbol=" + encodeURIComponent(sym) + "&period=1h&limit=5", 5000),
+  ]);
+  const val = function (i) { return r[i].status === "fulfilled" ? r[i].value : null; };
+  const pi = val(0);
+  if (!pi || pi.symbol !== sym) throw new Error("Binance funding unavailable for " + sym);
+  const funding = Number(pi.lastFundingRate) * 100;
+  if (!isFinite(funding)) throw new Error("Binance funding invalid");
+  const histRows = (Array.isArray(val(1)) ? val(1) : [])
+    .map(function (x) { return { v: Number(x.fundingRate) * 100, t: Number(x.fundingTime) }; })
+    .filter(function (x) { return isFinite(x.v); });
+  const oi = (Array.isArray(val(2)) ? val(2) : [])
+    .map(function (x) { return [Number(x.timestamp), Number(x.sumOpenInterestValue)]; })
+    .filter(function (x) { return isFinite(x[0]) && x[1] > 0; }).sort(function (a, b) { return a[0] - b[0]; });
+  const ls = function (j) {
+    const row = (Array.isArray(j) ? j : []).map(function (x) { return [Number(x.timestamp), Number(x.longAccount) * 100]; })
+      .filter(function (x) { return isFinite(x[0]) && x[1] > 0; }).sort(function (a, b) { return b[0] - a[0]; })[0];
+    return row ? cpLsPct_(row[1], row[0]) : null;
+  };
+  const stats = cpFundingStats_(funding, histRows);
+  return Object.assign({ funding: funding, lsCrowd: ls(val(3)), lsTop: ls(val(4)),
+    at: new Date(Number(pi.time) || Date.now()).toISOString(), source: "Binance " + sym, provider: "Binance",
+    oiScope: "Binance " + sym + " perpetual only" }, stats, cpOiStats_(oi),
+    { intervalH: stats.intervalH || 8 });
+}
+function cpPositioning_(ticker) {
+  return cpCached_("cp_pos_" + ticker, 300, async function () {
+    const providers = [["OKX", cpOkxPositioning_], ["Bybit", cpBybitPositioning_], ["Binance", cpBinancePositioning_]];
+    const reasons = [];
+    for (const pair of providers) {
+      try { return await pair[1](ticker); }
+      catch (e) { reasons.push(pair[0] + ": " + cpMsg_(e)); if (isRateLimitErr_(e)) break; }
     }
-    const oi = (all[2] && all[2].code === "0" && all[2].data || []).map(function (r) { return [Number(r[0]), Number(r[1])]; })
-      .filter(function (r) { return isFinite(r[0]) && r[1] > 0; }).sort(function (a, b) { return a[0] - b[0]; });
-    let oiUsd = null, oiChg24 = null, oiAt = null;
-    if (oi.length) {
-      const lastOi = oi[oi.length - 1];
-      const dayAgo = oi.filter(function (r) { return Math.abs(r[0] - (lastOi[0] - 86400000)) <= 5400000; })
-        .sort(function (a, b) { return Math.abs(a[0] - (lastOi[0] - 86400000)) - Math.abs(b[0] - (lastOi[0] - 86400000)); })[0];
-      oiUsd = lastOi[1]; oiAt = new Date(lastOi[0]).toISOString();
-      if (dayAgo) oiChg24 = (lastOi[1] / dayAgo[1] - 1) * 100;
-    }
-    const interval = (Number(fr.nextFundingTime) - Number(fr.fundingTime)) / 3600000;
-    return { funding: funding, fundingAvg: hist.length ? hist.reduce(function (a, b) { return a + b; }, 0) / hist.length : null,
-      fundingN: hist.length, fundingZ: fundingZ,
-      fundingHistFrom: histTimes.length ? new Date(Math.min.apply(null, histTimes)).toISOString() : null,
-      fundingHistTo: histTimes.length ? new Date(Math.max.apply(null, histTimes)).toISOString() : null,
-      lsCrowd: extras[0].status === "fulfilled" ? cpLsRow_(extras[0].value) : null,
-      lsTop: extras[1].status === "fulfilled" ? cpLsRow_(extras[1].value) : null,
-      intervalH: interval > 0 && interval <= 24 ? interval : 8, oiUsd: oiUsd, oiChg24: oiChg24, oiAt: oiAt,
-      at: new Date(Number(fr.ts) || Date.now()).toISOString(), source: "OKX " + inst, oiScope: "all " + ticker + " contracts (OKX Rubik), not only " + inst };
+    throw new Error("No perpetual positioning source (" + reasons.join("; ") + ")");
   });
 }
 /** Small summary for the climate readings; arrays stay on the server. Never rejects. */
@@ -1083,7 +1172,7 @@ async function cpClimateCtx_(coinId, vs, ticker) {
       cpCoinbaseProduct_(sym, cur, 3600, 720),
       cpCoinbaseProduct_(sym, cur, 86400, 60),
       sym === "BTC" ? Promise.resolve(null) : cpCoinbaseProduct_("BTC", cur, 86400, 60),
-      cpOkxPositioning_(sym),
+      cpPositioning_(sym),
       cpFearGreed_(),
     ]);
     const why = function (x) { return bpFeedReason_(x.reason); };
