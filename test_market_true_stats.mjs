@@ -25,12 +25,12 @@ check(app.includes("'~9d hourly'")&&!app.includes("'~7d hourly'"),'chart 9d labe
 const rm=app.slice(app.indexOf('function renderMarket(){'),app.indexOf('function renderTrend() {'));
 check(rm.includes('cdDecision(f)+climateTab+marketStatCellsHtml(f)'),'verdict+Climate+stats first');
 check(!rm.includes('weeklyStructureHtml()')&&!rm.includes('marketPredictionDashboardHtml')&&!rm.includes('derivativesPanelHtml()'),'dead panels off tab');
-check(app.includes('mt-cell')&&app.includes('24h (rolling)'),'tappable stat cells');
+check(app.includes('mt-row')&&app.includes('24h (rolling)'),'tappable stat cells');
 check(app.includes('manual override')&&app.includes('Reset to fetched values'),'manual override banner/reset');
 // Colours
 check(css.includes('.mt-g{color:var(--green)'),'colour rule green');
 check(css.includes('.climate-tone-neutral{--climate-neutral:var(--muted)}'),'no blue neutral');
 check(css.includes('.cd-volume-active'),'volume coloured by state');
-check(runtime.includes("window.CJ_VERSION = 'v14 · 27 Dec 2026'"),'version v10');
+check(runtime.includes("window.CJ_VERSION = 'v15 · 27 Dec 2026'"),'version v10');
 check(app.includes('Market true stats + colours (v10)'),'Updates entry');
 console.log(`\n${n-f}/${n} PASS`);process.exit(f?1:0);

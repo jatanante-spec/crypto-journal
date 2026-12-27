@@ -114,6 +114,6 @@ check(app.includes('function cdHeader(f){return')&&app.includes('coinSwitch(f)')
 check(app.includes('missing change = unavailable, never 0%'),'v10 missing-never-0 preserved');
 check(app.includes('heuristic score')&&app.includes('context only'),'heuristic context-only preserved');
 check(css.includes('.connected-truth{')&&css.includes('.connected-manual{'),'connected CSS inside style');
-check(runtime.includes("window.CJ_VERSION = 'v14 · 27 Dec 2026'"),'version v11');
+check(runtime.includes("window.CJ_VERSION = 'v15 · 27 Dec 2026'"),'version v11');
 check(app.includes('Connected: Scout + Market (v11)'),'Updates entry v11');
 console.log(`\n${pass} passed, ${fail} failed`);process.exit(fail?1:0);
