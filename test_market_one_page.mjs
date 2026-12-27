@@ -3,7 +3,7 @@ const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const css=fs.readFileSync('apps-script/Styles.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 let n=0,f=0; const check=(c,m)=>{n++; if(!c){f++; console.error('FAIL',m);}};
-check(runtime.includes("window.CJ_VERSION = 'v23 · 27 Dec 2026'"),'version v15');
+check(runtime.includes("window.CJ_VERSION = 'v24 · 27 Dec 2026'"),'version v15');
 check(js.includes('MARKET-ONEPAGE-1'),'onepage marker');
 // rows, not boxes
 check(js.includes('<details class="mt-row">'),'row markup');

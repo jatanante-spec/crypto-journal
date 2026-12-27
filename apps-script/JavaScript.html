@@ -1351,9 +1351,10 @@
     // delayed cloud pull must not undo it while the new selection is saving.
     activeCoinIntent = pair.ticker;
     activeCoinIntentAt = Date.now();
-    if (current === pair.ticker) return;
-    fetchSeq += 1;
+    if (current === pair.ticker) { if (page === "market") maybeRefreshLive(); return; }
+    fetchSeq += 1; /* invalidates any in-flight Fetch for the old coin */
     busy = false; /* DATA-SAFETY-1: switching coin mid-fetch must not wedge Fetch */
+    if (autoFetchStatus[current] && autoFetchStatus[current].state === "fetching") delete autoFetchStatus[current];
     stashActiveBook();
     if (!state.books) state.books = defaultBooks();
     if (!state.books[pair.ticker]) state.books[pair.ticker] = sampleBook(pair);
@@ -1371,7 +1372,11 @@
     errorMsg = "";
     save();
     render();
-    // Selecting a saved coin never forces a request. Fetch explicitly if needed.
+    /* AUTO-FETCH-STATUS-1 (v24): switching coin inside Market triggers
+       the same stale/missing-context check as entering Market, so a
+       stale coin never sits Unknown waiting for the timer. Outside
+       Market, selecting a coin still never forces a request. */
+    if (page === "market") maybeRefreshLive();
   }
 
   function defaultBooks() {
@@ -1551,11 +1556,34 @@
 
   var climateCtxTriedAt = {};   /* MARKET-AUTOFETCH-1: per coin, not global */
   var marketAutoFetchRetry = 0;
+  /* AUTO-FETCH-STATUS-1 (v24): auto-fetch state is visible at the top of
+     Market, never buried below the stat cells. A failed auto attempt
+     backs off 60s per coin (manual Fetch always allowed) instead of
+     retrying invisibly every timer tick. */
+  var autoFetchStatus = {}, autoFetchAttemptAt = {};
+  var AUTO_FETCH_BACKOFF_MS = 60000;
+  function setAutoFetchStatus(ticker, state, msg) {
+    var t = String(ticker || "").toUpperCase();
+    if (!state) { delete autoFetchStatus[t]; return; }
+    autoFetchStatus[t] = { state: state, msg: msg || "", at: Date.now(),
+      retryAt: state === "failed" ? Date.now() + AUTO_FETCH_BACKOFF_MS : 0 };
+  }
+  function autoFetchStatusHtml(ticker) {
+    var t = String(ticker || state.settings.coinTicker || "").toUpperCase();
+    var st = autoFetchStatus[t];
+    if (!st) return "";
+    var cls = st.state === "failed" ? "mt-r" : st.state === "fetching" ? "mt-a" : "mt-m";
+    var text = st.state === "fetching" ? "Auto-fetching " + t + "\u2026"
+      : st.state === "failed" ? "Auto-fetch failed: " + st.msg + " \u00b7 retrying in 60s (tap Fetch to retry now)"
+      : st.state === "paused" ? "Auto-fetch paused: " + st.msg
+      : st.msg;
+    return '<div class="auto-fetch-status" role="status"><span class="' + cls + '">' + esc(text) + "</span></div>";
+  }
   function maybeRefreshLive() {
     if(page==='scout')return;
     /* TRUE-PARALLEL-1: Market auto-fetch no longer defers to the Scout
        queue — both refresh at once, generation-guarded per coin. */
-    if (!canCloud() || busy || applyingRemote || editingId) return;
+    if (!canCloud() || busy || applyingRemote) return;
     var at = state.market && state.market.lastFetchedAt;
     var age = at ? Date.now() - new Date(at).getTime() : Infinity;
     var opens = state.trades.some(isTradeOpen);
@@ -1577,8 +1605,17 @@
     var wantCtx = page === "market" && (ctxMissing || !(ccAge < REFRESH_MS)) && Date.now() - triedAt >= REFRESH_MS;
     var quoteStale = page === "market" && marketFreshness().stale;
     if (age < need && !wantCtx && !quoteStale) return;
+    if (editingId) {
+      /* AUTO-FETCH-STATUS-1: a Journal edit left open used to block
+         auto-fetch silently forever after a coin switch. Say so. */
+      if (page === "market") { setAutoFetchStatus(state.settings.coinTicker, "paused", "editing a Journal trade \u2014 finish or cancel the edit"); render(); }
+      return;
+    }
+    var lastAttempt = autoFetchAttemptAt[state.settings.coinTicker] || 0;
+    var lastStatus = autoFetchStatus[state.settings.coinTicker];
+    if (lastStatus && lastStatus.state === "failed" && Date.now() - lastAttempt < AUTO_FETCH_BACKOFF_MS) return;
     if (wantCtx || quoteStale) climateCtxTriedAt[state.settings.coinTicker] = Date.now();
-    runLiveFetch();
+    runLiveFetch(true);
   }
 
   function normalisePlans(raw) {
@@ -12275,7 +12312,7 @@
     /* MARKET-TRUE-1 (v10): verdict + Climate first. Empty Weekly, Prediction
        dashboard and duplicate Derivatives panels removed from the tab. */
     var climateTab=marketClimateHtml(f);
-    return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+connectedTruthHtml(state.settings.coinTicker,'market')+connectedManualBannerHtml(state.settings.coinTicker)+cdDecision(f)+climateTab+marketStatCellsHtml(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · heuristic score '+(t.composite==null?'unavailable':num(t.composite,1)+' (context only, not a gate)'))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
+    return '<div class="market-screen cd-workspace">'+sectionNavHtml('market')+cdHeader(f)+connectedTruthHtml(state.settings.coinTicker,'market')+autoFetchStatusHtml(state.settings.coinTicker)+connectedManualBannerHtml(state.settings.coinTicker)+cdDecision(f)+climateTab+marketStatCellsHtml(f)+(errorMsg?'<p class="toast-error">'+esc(errorMsg)+'</p>':'')+'<section class="cd-card"><header><h3>'+esc(f.c.title)+'</h3><button type="button" class="text-link" data-action="cd-learn">Learn</button></header>'+crLeadHtml(f)+cdChartHtml(f)+cdVolumeEvidenceHtml(f)+pcSummary(f)+cdTimeframes(f)+(known&&t.high>t.low?'<div class="range-meter"><div class="track"><i class="dot" style="left:'+clamp(t.locPct,0,100)+'%"></i></div><div class="cap"><span>'+esc(priceGbp(t.low,5))+'</span><span>'+esc(num(t.locPct,1)+'% · '+t.locLabel)+'</span><span>'+esc(priceGbp(t.high,5))+'</span></div></div>':'<p class="cd-small">Fresh provider range unavailable.</p>')+'<div class="cd-watch"><div><small>Continuation · observation only</small><b>'+esc(contLabel(f.continuation.code))+'</b></div><button type="button" class="text-link" data-action="cd-deck" data-cue="Continuation">Details</button></div><button type="button" class="btn secondary" data-page="sizer">Review ticket in Sizer →</button></section><details class="cd-fold" data-cd-fold="market-indicators"><summary>Evidence & indicators<small>Full cue deck · structure · market readings</small></summary><div><button type="button" class="btn secondary" data-action="cd-deck">All 24 instruments</button>'+contextWhyHtml()+'<p>'+esc('Daily RSI '+(t.rsi==null?'unknown':num(t.rsi,1))+' · hourly RSI '+(t.hourRsi==null?'unknown':num(t.hourRsi,1))+' · heuristic score '+(t.composite==null?'unavailable':num(t.composite,1)+' (context only, not a gate)'))+'</p></div></details>'+cdDataHtml(f)+'<details class="cd-fold" data-cd-fold="backdrop"><summary>Longer-term backdrop & exit climate<small>Month / week / day · separate legacy swing map</small></summary><div>'+horizonsBlockHtml(t)+'<p class="cd-small">Legacy prominence-ranked hourly swing map: comparison only, not the P1 proposal source.</p>'+swingMapLineHtml(t)+'<details class="cd-fold" data-cd-fold="legacy-chart"><summary>Legacy swing chart</summary><div>'+swingSparkSvg(state.hourly,t.swingLowIdx,t.swingHighIdx,640,180,'Legacy hourly map',t.swingMicroPivots,seriesBarAts(state.hourly,true),{})+'</div></details><p><b>Exit lens · if already long: '+esc(exit.stance)+'</b></p><p>'+esc(exit.say)+'</p><small>Not a short entry or buying approval.</small></div></details>'+cdMarketAdjust(t)+'<details class="cd-fold" data-cd-fold="legacy-send"><summary>Manual quote-based ticket tool</summary><div><p>This existing tool overwrites the draft using the current quote, manual stop percentage and 2R target. It is separate from P1 and does not approve a buy or change an open order.</p><button type="button" class="btn secondary" data-action="use-sizer"'+(!known||busy?' disabled':'')+'>Overwrite draft and open Sizer</button></div></details><div class="cd-actions"><button type="button" class="btn secondary" data-action="cd-learn">Learn this screen</button><button type="button" class="text-link" data-page="manual">Open the manual</button></div></div>';
   }
   
   function renderTrend() {
@@ -13163,6 +13200,8 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Auto-fetch status (v24)",
+          "<p>Market auto-fetch is no longer silent. The top of Market now shows <b>Auto-fetching\u2026</b>, or <b>Auto-fetch failed</b> with the reason and a 60-second retry (tap Fetch to retry now), instead of an error buried below the stats and invisible retries every few seconds. <b>Switching coin inside Market</b> now triggers the same stale check as entering Market, a leftover Journal edit shows <b>Auto-fetch paused</b> instead of blocking silently, and if a Scout refresh supersedes a Fetch the screen says so. No gate, verdict, sizing or fee rule changed.</p>") +
         manualSec("27 Dec 2026 — True parallel refresh (v23)",
           "<p>Market <b>Fetch now runs while Scout refreshes</b> — no more waiting for the queue or cancelling it. Scout keeps scanning coin by coin in the background while the Market coin fetches at the same time, and auto-fetch no longer defers either. If the same coin is in both, the <b>later-started refresh wins</b> and an older response landing late can never overwrite fresher data; a queued duplicate is removed and marked done when Fetch lands, or rejoins the queue if Fetch fails or times out. Scout landing the coin open in Market <b>re-renders Market</b> so ages move without a tap, and a hung Fetch times out instead of wedging. No gate, verdict, sizing or fee rule changed.</p>") +
         manualSec("27 Dec 2026 — Climate cell wrapping (v22)",
@@ -17439,17 +17478,22 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     }
   });
 
-  function runLiveFetch() {
+  function runLiveFetch(auto) {
     /* TRUE-PARALLEL-1 (v23): Market Fetch runs while Scout refreshes.
        Same coin queued in Scout is deduped out (Fetch is a superset of
        peek) and marked done when Fetch lands; same coin actively
        peeking races under the generation guard, Fetch started last. */
+    var want = state.settings.coinTicker;
+    if (auto) { autoFetchAttemptAt[want] = Date.now(); setAutoFetchStatus(want, "fetching", ""); }
+    function fetchFailed(msg) {
+      errorMsg = msg;
+      if (auto) setAutoFetchStatus(want, "failed", msg);
+    }
     if (typeof google === "undefined" || !google.script || !google.script.run) {
-      errorMsg = "Fetch only works in the deployed Apps Script web app.";
+      fetchFailed("Fetch only works in the deployed Apps Script web app.");
       render();
       return;
     }
-    var want = state.settings.coinTicker;
     var seq = ++fetchSeq;
     var gen = claimCoinRefresh(want);
     var dedupedQueued = false;
@@ -17477,7 +17521,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
     var fetchTimeout = setTimeout(function () {
       if (seq !== fetchSeq) return;
       fetchSeq++; busy = false;
-      errorMsg = "Fetch timed out — last good evidence kept. Scout kept refreshing.";
+      fetchFailed("Fetch timed out \u2014 last good evidence kept. Scout kept refreshing.");
       requeueDeduped(); render();
     }, 60000);
     try {
@@ -17490,7 +17534,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
              keep the last good evidence and timestamps. */
           var payload = Array.isArray(live) ? { closes: live } : live;
           if (!verifyScoutPeek(payload, { market: state.market }, state.market.lastFetchedAt || '').ok) {
-            errorMsg = "Fetch returned no usable data — last good evidence kept.";
+            fetchFailed("Fetch returned no usable data \u2014 last good evidence kept.");
             requeueDeduped();
             return;
           }
@@ -17498,11 +17542,20 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
              path as a Scout peek/inspector refresh, so the book, the
              active state, Scout and Market all update together and a
              manual override clears in both tabs. */
+          if (!coinRefreshCurrent(want, gen)) {
+            /* AUTO-FETCH-STATUS-1: a Scout peek started after this Fetch,
+               so its fresher result owns the coin. Not a failure, no
+               requeue loop \u2014 say what happened at the top. */
+            errorMsg = "";
+            setAutoFetchStatus(want, "superseded", "Scout refresh started after this Fetch \u2014 its fresher result wins for " + want + ".");
+            return;
+          }
           if (!applyPeekToBook(want, payload, "CoinGecko", gen)) {
-            errorMsg = "Fetch returned no usable data \u2014 last good evidence kept.";
+            fetchFailed("Fetch returned no usable data \u2014 last good evidence kept.");
             requeueDeduped();
             return;
           }
+          setAutoFetchStatus(want, null);
           if (triageJob && Object.prototype.hasOwnProperty.call(triageJob.items, want) && triageJob.items[want] !== 'cancelled') triageJobOutcome(want, true);
           save();
         } finally {
@@ -17513,7 +17566,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       .withFailureHandler(function (err) {
         try {
           if (seq !== fetchSeq) return;
-          errorMsg = err && err.message ? err.message : String(err);
+          fetchFailed(err && err.message ? err.message : String(err));
           requeueDeduped();
         } finally {
           fetchDone();
@@ -17523,7 +17576,7 @@ var TRIAGE_STATE_WORD={Locked:'Locked by you \u00b7 Sizer handoff guarded','Refr
       .fetchLive(state.settings.coinId, state.settings.vsCurrency, state.settings.coinTicker);
     } catch (e) {
       fetchDone();
-      errorMsg = e && e.message ? e.message : String(e);
+      fetchFailed(e && e.message ? e.message : String(e));
       render();
     }
   }
