@@ -2,7 +2,7 @@ import fs from 'node:fs';
 const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 let pass=0,fail=0;const check=(c,m)=>{if(c)pass++;else{fail++;console.log('FAIL',m);}};
-check(runtime.includes("window.CJ_VERSION = 'v24 · 27 Dec 2026'"),'version v23');
+check(runtime.includes("window.CJ_VERSION = 'v25 · 27 Dec 2026'"),'version v23');
 check(js.includes('True parallel refresh (v23)'),'updates entry');
 check(!js.includes('Scout refresh operations are still running'),'manual Fetch block removed');
 check(!js.includes('marketAutoFetchRetry=setTimeout'),'auto-fetch deferral removed');

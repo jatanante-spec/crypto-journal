@@ -3,7 +3,7 @@ const js=fs.readFileSync('apps-script/JavaScript.html','utf8');
 const css=fs.readFileSync('apps-script/Styles.html','utf8');
 const runtime=fs.readFileSync('dev/supabase_runtime.js','utf8');
 let n=0,f=0; const check=(c,m)=>{n++; if(!c){f++; console.error('FAIL',m);}};
-check(runtime.includes("window.CJ_VERSION = 'v24 · 27 Dec 2026'"),'version v20');
+check(runtime.includes("window.CJ_VERSION = 'v25 · 27 Dec 2026'"),'version v20');
 check(js.includes('Climate colour inside (v20)'),'updates entry');
 check(css.includes('CLIMATE-COLOUR-INSIDE-1'),'css layer present');
 // every expansion path colour-coded

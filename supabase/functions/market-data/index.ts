@@ -215,6 +215,15 @@ async function fetchHourlyPack(coinId, vs, ticker, skipVolumeOverlay) {
     return attach(p,'Kraken '+p.pair+' hourly OHLC','READY',p.fx?'USD exchange candles converted to GBP using one completed GBP/USD candle close at '+p.fx.at+'. This is not historical hourly FX adjustment or a native GBP market. Quote/range providers may differ.':'Native quote-currency exchange candles; no FX conversion. Candle and quote/range providers may differ.');
   }catch(e){attempts.push({source:'Kraken',status:'FAILED',reason:bpFeedReason_(e)});}
   try {
+    /* FETCH-FALLBACK-1 (v25): genuine exchange candles (Coinbase, then
+       Binance, then Kraken) before CoinGecko price-only. MASK had no
+       Yahoo chart and CoinGecko was rate-limited, so hourly evidence
+       died even though exchanges list it. Source labelled, never blended. */
+    const got=await exchangeHourlyPack_(symbol,cur,attempts);
+    attempts.push({source:got.provider,status:'READY'});
+    return attach(got.pack,got.source,'READY',got.note);
+  }catch(e){attempts.push({source:'Exchanges',status:'FAILED',reason:bpFeedReason_(e)});}
+  try {
     const p=await fetchHourlyFromCoinGecko_(id,cur);
     if(skipVolumeOverlay){p.volumeSource={source:'CoinGecko (own volume)',status:'FALLBACK',reason:'Coinbase overlay skipped on Scout peek'};}else await cpOverlayVolume_(p,symbol,cur,'CoinGecko');
     attempts.push({source:'CoinGecko',status:'PRICE_ONLY'});
@@ -410,6 +419,11 @@ async function fetchAtr(coinId, vs, ticker) {
   } catch (err) {
     errors.push(err.message);
   }
+  try {
+    return await exchangeDailyAtr_(symbol, currency);
+  } catch (err) {
+    errors.push(err.message);
+  }
   throw new Error("ATR fetch failed. " + errors.join(" | "));
 }
 
@@ -478,22 +492,33 @@ async function fetchMarket(coinId, vs, ticker) {
   try {
     return await fetchMarketFromCoinGeckoMarkets_(id, currency);
   } catch (err) {
-    errors.push(err.message);
+    errors.push(shortProviderReason_("CoinGecko", err));
     // On 429, skip the second CoinGecko call — same quota, burns the fallback.
     if (!isRateLimitErr_(err)) {
       try {
         return await fetchMarketFromCoinGeckoCoin_(id, currency);
       } catch (err2) {
-        errors.push(err2.message);
+        errors.push(shortProviderReason_("CoinGecko", err2));
       }
     }
   }
   try {
     return await fetchMarketFromYahoo_(symbol, currency);
   } catch (err) {
-    errors.push(err.message);
+    errors.push(shortProviderReason_("Yahoo", err));
   }
-  throw new Error("Live fetch failed. " + errors.join(" | "));
+  /* FETCH-FALLBACK-1 (v25): exchange markets after CoinGecko/Yahoo.
+     MASK: CoinGecko 429 + no Yahoo MASK chart used to kill the whole
+     Fetch. Coinbase, then Binance, then Kraken; first real market wins,
+     source labelled (incl. USD/USDT->GBP conversion), never blended. */
+  for (const pair of [["Coinbase", coinbaseMarket_], ["Binance", binanceMarket_], ["Kraken", krakenMarket_]]) {
+    try {
+      return await pair[1](symbol, currency);
+    } catch (err) {
+      errors.push(shortProviderReason_(pair[0], err));
+    }
+  }
+  throw new Error("No live price for " + symbol + " \u2014 " + errors.join(" \u00b7 ") + ".");
 }
 
 async function fetchDailyCloses(coinId, vs, ticker) {
@@ -514,6 +539,11 @@ async function fetchDailyCloses(coinId, vs, ticker) {
   } catch (err) { errors.push(err.message); }
   try {
     const pack = await fetchClosesFromCoinGecko_(id, currency);
+    try { edgeCache.put(cacheKey, JSON.stringify(pack), 12 * 3600); } catch (_) {}
+    return pack;
+  } catch (err) { errors.push(err.message); }
+  try {
+    const pack = await exchangeDailyPack_(symbol, currency);
     try { edgeCache.put(cacheKey, JSON.stringify(pack), 12 * 3600); } catch (_) {}
     return pack;
   } catch (err) { errors.push(err.message); }
@@ -655,6 +685,234 @@ async function fetchMarketFromYahoo_(ticker, currency) {
   };
 }
 
+
+/* FETCH-FALLBACK-1 (v25) START · exchange fallbacks when CoinGecko is
+   rate-limited and Yahoo has no chart (MASK, 27 Dec 2026). Coinbase,
+   then Binance, then Kraken. Each provider validates its own market
+   (product/pair/symbol existence + echo where the API gives one), the
+   source is labelled including any USD/USDT->GBP conversion at one
+   current FX rate (not historical FX), and providers are never blended.
+   Ticker-only identity caveat matches the v19 Climate Coinbase check. */
+function shortProviderReason_(provider, err) {
+  const m = String((err && err.message) || err || "");
+  if (/429|rate limit/i.test(m)) return provider + " rate-limited";
+  if (/404|not found|no chart|no market|unavailable for|pair unavailable|identity mismatch|no Coinbase|no usable/i.test(m)) return provider + " no market";
+  if (/timeout|timed out|abort/i.test(m)) return provider + " timed out";
+  return provider + " unavailable";
+}
+async function fxUsdPerGbp_() {
+  const hit = edgeCache.get("fx_usd_per_gbp");
+  if (hit && Number(hit) > 0) return Number(hit);
+  try {
+    const t = await cpJson_("https://api.exchange.coinbase.com/products/GBP-USD/ticker", 5000);
+    const rate = Number(t && t.price);
+    if (rate > 0 && isFinite(rate)) { try { edgeCache.put("fx_usd_per_gbp", String(rate), 3600); } catch (_) {} return rate; }
+  } catch (_) { /* Yahoo FX below */ }
+  return yahooUsdPerGbp_();
+}
+async function convertBars_(bars, fromCur, cur) {
+  const from = String(fromCur || "").toUpperCase(), to = String(cur || "gbp").toUpperCase();
+  if (from === to) return { bars: bars, note: "" };
+  let mult = null, note = "";
+  if ((from === "USD" || from === "USDT") && to === "GBP") { mult = 1 / (await fxUsdPerGbp_()); note = " · " + from + "→GBP"; }
+  else if (from === "GBP" && to === "USD") { mult = await fxUsdPerGbp_(); note = " · GBP→USD"; }
+  if (!(mult > 0) || !isFinite(mult)) throw new Error("No " + from + "→" + to + " conversion");
+  return { bars: bars.map(function (b) { return { t: b.t, o: b.o * mult, h: b.h * mult, l: b.l * mult, c: b.c * mult, v: b.v }; }), note: note, mult: mult };
+}
+function cleanBars_(rows, granMs) {
+  const cutoff = Math.floor(Date.now() / granMs) * granMs, byT = {};
+  (rows || []).forEach(function (b) {
+    if (!b || !(b.t > 0) || b.t % granMs !== 0 || b.t >= cutoff) return; // completed bars only
+    if (![b.o, b.h, b.l, b.c].every(function (x) { return x > 0 && isFinite(x); }) || b.h < b.l || b.c > b.h || b.c < b.l) return;
+    byT[b.t] = { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v > 0 && isFinite(b.v) ? b.v : null };
+  });
+  return Object.keys(byT).map(Number).sort(function (a, b) { return a - b; }).map(function (t) { return byT[t]; });
+}
+async function coinbaseBars_(ticker, cur, gran, count) {
+  const got = await cpCoinbaseProduct_(ticker, cur, gran, count);
+  const productCur = got.product.split("-")[1] || "";
+  const conv = await convertBars_(cleanBars_(got.bars, gran * 1000), productCur, cur);
+  if (conv.bars.length < 15) throw new Error("Coinbase returned too few candles");
+  return { bars: conv.bars, product: got.product, source: "Coinbase " + got.product + conv.note, mult: conv.mult || 1 };
+}
+async function binanceBars_(ticker, cur, interval, limit) {
+  const sym = ticker + "USDT", granMs = interval === "1d" ? 86400000 : 3600000;
+  let rows = null, lastErr = null;
+  for (const host of ["https://api.binance.com", "https://data-api.binance.vision"]) {
+    try {
+      rows = await cpJson_(host + "/api/v3/klines?symbol=" + encodeURIComponent(sym) + "&interval=" + interval + "&limit=" + limit, 6000);
+      break;
+    } catch (e) { lastErr = e; if (isRateLimitErr_(e)) break; }
+  }
+  if (!Array.isArray(rows) || !rows.length) throw lastErr || new Error("Binance klines unavailable for " + sym);
+  const bars = cleanBars_(rows.map(function (r) {
+    return { t: Number(r[0]), o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[5]) };
+  }), granMs);
+  const conv = await convertBars_(bars, "USDT", cur);
+  if (conv.bars.length < 15) throw new Error("Binance returned too few candles");
+  return { bars: conv.bars, product: sym, source: "Binance " + sym + conv.note, mult: conv.mult || 1 };
+}
+async function krakenBars_(ticker, cur, intervalMin) {
+  const asset = { BTC: "XBT", DOGE: "XDG" }[ticker] || ticker; // Kraken asset names; pair wsname validated below
+  const quotes = [String(cur).toUpperCase()];
+  if (quotes[0] !== "USD") quotes.push("USD");
+  let lastErr = null;
+  for (const quote of quotes) {
+    try {
+      const wanted = asset + "/" + quote, query = asset + quote;
+      const cacheKey = "v25_pair_" + query;
+      let pair = null;
+      const cached = edgeCache.get(cacheKey);
+      if (cached) { try { pair = JSON.parse(cached); } catch (_) {} }
+      if (!pair) {
+        const data = await fetchJson_("https://api.kraken.com/0/public/AssetPairs?pair=" + encodeURIComponent(query));
+        if (data.error && data.error.length) throw new Error(/rate limit/i.test(data.error.join(" ")) ? "Kraken rate limit" : "Kraken pair unavailable");
+        const results = data.result || {};
+        const keys = Object.keys(results).filter(function (k) { const pp = results[k]; return pp.wsname === wanted && pp.status === "online"; });
+        if (keys.length !== 1) throw new Error("Kraken pair identity mismatch");
+        pair = { key: keys[0], altname: results[keys[0]].altname, wsname: wanted };
+        try { edgeCache.put(cacheKey, JSON.stringify(pair), 3600); } catch (_) {}
+      }
+      if (pair.wsname !== wanted || !pair.key || !pair.altname) throw new Error("Kraken pair identity mismatch");
+      const data = await fetchJson_("https://api.kraken.com/0/public/OHLC?pair=" + encodeURIComponent(pair.altname) + "&interval=" + intervalMin);
+      if (data.error && data.error.length) throw new Error(/rate limit/i.test(data.error.join(" ")) ? "Kraken rate limit" : "Kraken OHLC unavailable");
+      const result = data.result || {};
+      const keys = Object.keys(result).filter(function (k) { return k !== "last"; });
+      if (keys.length !== 1 || keys[0] !== pair.key) throw new Error("Kraken OHLC pair identity mismatch");
+      const rows = (result[keys[0]] || []).slice(0, -1); // final row uncommitted
+      const bars = cleanBars_(rows.map(function (r) {
+        return { t: Number(r[0]) * 1000, o: Number(r[1]), h: Number(r[2]), l: Number(r[3]), c: Number(r[4]), v: Number(r[6]) };
+      }), intervalMin * 60000);
+      const conv = await convertBars_(bars, quote, cur);
+      if (conv.bars.length < 15) throw new Error("Kraken returned too few candles");
+      return { bars: conv.bars, product: wanted, altname: pair.altname, source: "Kraken " + wanted + conv.note, mult: conv.mult || 1 };
+    } catch (e) { lastErr = e; if (isRateLimitErr_(e)) break; }
+  }
+  throw lastErr || new Error("Kraken pair unavailable");
+}
+function marketFromBars_(bars, price, source) {
+  if (!bars || bars.length < 25 || !(price > 0)) throw new Error("Too few hourly bars for market");
+  const last = bars[bars.length - 1];
+  if (Date.now() - last.t > 3 * 3600000) throw new Error("Hourly bars stale");
+  const day = bars.filter(function (b) { return b.t > last.t - 86400000 && b.t <= last.t; });
+  if (day.length < 20) throw new Error("24h window incomplete");
+  const refAt = function (msAgo) {
+    const target = last.t - msAgo;
+    let best = null;
+    for (const b of bars) if (Math.abs(b.t - target) <= 5400000 && (!best || Math.abs(b.t - target) < Math.abs(best.t - target))) best = b;
+    return best ? best.c : null;
+  };
+  return {
+    price: price,
+    high24h: Math.max(price, Math.max.apply(null, day.map(function (b) { return b.h; }))),
+    low24h: Math.min(price, Math.min.apply(null, day.map(function (b) { return b.l; }))),
+    change24h: n_(pctChange_(price, refAt(86400000)), 4),
+    change7d: n_(pctChange_(price, refAt(7 * 86400000)), 4),
+    change14d: n_(pctChange_(price, refAt(14 * 86400000)), 4),
+    change30d: n_(pctChange_(price, refAt(30 * 86400000)), 4),
+    source: source,
+    rangeBasis: "rolling24h",
+  };
+}
+async function coinbaseMarket_(ticker, cur) {
+  const got = await coinbaseBars_(ticker, cur, 3600, 720);
+  let price = got.bars[got.bars.length - 1].c;
+  try {
+    const t = await cpJson_("https://api.exchange.coinbase.com/products/" + encodeURIComponent(got.product) + "/ticker", 5000);
+    const px = Number(t && t.price) * got.mult;
+    if (px > 0 && isFinite(px)) price = px; // current trade price, same product
+  } catch (_) { /* last completed close stands */ }
+  return marketFromBars_(got.bars, price, got.source);
+}
+async function binanceMarket_(ticker, cur) {
+  const got = await binanceBars_(ticker, cur, "1h", 720);
+  let price = got.bars[got.bars.length - 1].c, extra = null;
+  try {
+    const t = await cpJson_("https://api.binance.com/api/v3/ticker/24hr?symbol=" + encodeURIComponent(got.product), 5000);
+    if (t && t.symbol === got.product && Number(t.lastPrice) > 0) {
+      price = Number(t.lastPrice) * got.mult;
+      extra = { high24h: Number(t.highPrice) * got.mult, low24h: Number(t.lowPrice) * got.mult,
+        change24h: n_(Number(t.priceChangePercent), 4) };
+    }
+  } catch (_) { /* bars stand */ }
+  const m = marketFromBars_(got.bars, price, got.source);
+  if (extra && extra.high24h > 0 && extra.low24h > 0) { m.high24h = extra.high24h; m.low24h = extra.low24h; m.change24h = extra.change24h; }
+  return m;
+}
+async function krakenMarket_(ticker, cur) {
+  const got = await krakenBars_(ticker, cur, 60);
+  let price = got.bars[got.bars.length - 1].c;
+  try {
+    const data = await fetchJson_("https://api.kraken.com/0/public/Ticker?pair=" + encodeURIComponent(got.altname));
+    const rows = data && data.result ? Object.values(data.result) : [];
+    const px = rows.length === 1 ? Number(rows[0].c && rows[0].c[0]) * got.mult : NaN;
+    if (px > 0 && isFinite(px)) price = px;
+  } catch (_) { /* last completed close stands */ }
+  return marketFromBars_(got.bars, price, got.source);
+}
+async function exchangeBars_(ticker, cur, gran, count, attempts) {
+  const providers = [
+    ["Coinbase", function () { return coinbaseBars_(ticker, cur, gran, count); }],
+    ["Binance", function () { return binanceBars_(ticker, cur, gran === 86400 ? "1d" : "1h", count); }],
+    ["Kraken", function () { return krakenBars_(ticker, cur, gran === 86400 ? 1440 : 60); }],
+  ];
+  const reasons = [];
+  for (const pair of providers) {
+    try {
+      const got = await pair[1]();
+      got.provider = pair[0];
+      return got;
+    } catch (e) {
+      reasons.push(shortProviderReason_(pair[0], e));
+      if (attempts) attempts.push({ source: pair[0], status: "FAILED", reason: bpFeedReason_(e) });
+      if (isRateLimitErr_(e) && pair[0] === "Coinbase") { /* other exchanges unaffected */ }
+    }
+  }
+  throw new Error("No exchange candles for " + ticker + " — " + reasons.join(" · "));
+}
+async function exchangeDailyPack_(ticker, cur) {
+  const got = await exchangeBars_(ticker, cur, 86400, 61);
+  const bars = got.bars.slice(-60);
+  return validateDailyPack_({
+    closes: bars.map(function (b) { return b.c; }),
+    ats: bars.map(function (b) { return b.t; }),
+    highs: bars.map(function (b) { return Math.max(b.h, b.c); }),
+    source: got.source + " daily",
+  });
+}
+async function exchangeDailyAtr_(ticker, cur) {
+  const got = await exchangeBars_(ticker, cur, 86400, 61);
+  return atrFromBars_(got.bars.slice(-60));
+}
+async function exchangeHourlyPack_(ticker, cur, attempts) {
+  const got = await exchangeBars_(ticker, cur, 3600, 720, attempts);
+  const pack = { closes: [], volumes: [], ats: [], bars: [] };
+  got.bars.forEach(function (b) {
+    pack.closes.push(b.c); pack.volumes.push(b.v);
+    pack.ats.push(new Date(b.t).toISOString());
+    pack.bars.push({ o: b.o, h: b.h, l: b.l, c: b.c });
+  });
+  const swing4h = swing4hBars_(pack.ats, pack.bars);
+  const tail = validatedHourlyTail_(pack);
+  const atr = atrFromBars_(tail.bars);
+  if (!(atr > 0 && isFinite(atr))) throw new Error("Hourly ATR invalid");
+  const support = hourlyAdx_(tail.bars, tail.ats[tail.ats.length - 1]);
+  if (support) support.source = got.provider + " 60m OHLC";
+  return {
+    provider: got.provider,
+    source: got.source + " hourly OHLC",
+    note: "Candles, volume and ATR come from the same " + got.provider + " hourly series. Quote/range can use a different provider." +
+      (got.source.indexOf("→") >= 0 ? " Converted at one current FX rate, not historical hourly FX." : ""),
+    pack: {
+      closes: tail.closes, volumes: tail.volumes, ats: tail.ats,
+      ohlc: tail.bars.map(function (b, i) { return [tail.ats[tail.ats.length - tail.bars.length + i], b.o, b.h, b.l, b.c]; }),
+      atrHourly: atr, trendSupport: support, swing4h: swing4h,
+      volumeSource: { source: got.source + " (own volume)", status: "READY" },
+    },
+  };
+}
+/* FETCH-FALLBACK-1 (v25) END */
+
 async function fetchClosesFromYahoo_(ticker, currency) {
   const pack = await yahooChartPack_(ticker, currency, "1d", "3mo");
   const closes = yahooClosesFromChart_(pack.chart);
@@ -789,6 +1047,13 @@ function isRateLimitErr_(err) {
 }
 
 async function fetchJson_(url) {
+  /* FETCH-FALLBACK-1 (v25): after a CoinGecko 429, fail fast for 60s so
+     exchange fallbacks answer instead of every later CoinGecko call in
+     the same Fetch sleeping through retries. */
+  if (url.indexOf("coingecko.com") !== -1) {
+    const until = Number(edgeCache.get("cg_cooldown_until") || 0);
+    if (until > Date.now()) throw new Error("api.coingecko.com 429 rate limit (cooldown)");
+  }
   const headers = {
     Accept: "application/json",
     "User-Agent": "Mozilla/5.0 (compatible; CryptoScalpingJournal/1.0)",
@@ -814,8 +1079,12 @@ async function fetchJson_(url) {
   const text = await res.text();
   if (code !== 200) {
     const host = url.split("/")[2] || "source";
-    const snippet = String(text || "").replace(/\s+/g, " ").slice(0, 160);
-    throw new Error(host + " " + code + (snippet ? " — " + snippet : ""));
+    if (code === 429 && url.indexOf("coingecko.com") !== -1) {
+      try { edgeCache.put("cg_cooldown_until", String(Date.now() + 60000), 60); } catch (_) {}
+    }
+    /* FETCH-FALLBACK-1 (v25): short reason only — never dump the raw
+       provider JSON body onto John's screen. */
+    throw new Error(host + " " + code + (code === 429 ? " rate limit" : code === 404 ? " not found" : ""));
   }
   try {
     return JSON.parse(text);
