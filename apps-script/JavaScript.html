@@ -12053,6 +12053,82 @@
   /* MARKET-TRUE-1 (v10): tappable stat cells, one colour rule.
      Green good/bullish, red bad/bearish, amber wait, muted unknown.
      Missing = Unavailable, never 0. Each cell: definition, source, age. */
+
+  /* BACKTEST-ALERTS-1 (v13): honest core-gate backtest, MTF, squeeze.
+     Historical hour/spot/session/ticket gates cannot be replayed from retained
+     data, so the backtest is labelled core daily gates only — never full BUY. */
+  function btCoreBacktest(closes, ats, buyFeePct, sellFeePct) {
+    closes = (closes || []).map(Number).filter(function (c) { return c > 0; });
+    if (closes.length < 35) return null;
+    var fees = (Number(buyFeePct) || 0) + (Number(sellFeePct) || 0);
+    var trades = [], i = 20;
+    while (i + 6 < closes.length) {
+      var hist = closes.slice(0, i + 1); /* signal uses closes up to i only: no lookahead */
+      var sma = function (n) { return avg(hist.slice(-n)); };
+      var rsi = wilderRsi(hist, 14);
+      var fire = sma(7) > sma(14) && rsi != null && rsi < 70 && closes[i] > sma(20);
+      if (!fire) { i++; continue; }
+      var entry = closes[i + 1], exit = closes[i + 6]; /* enter next close, hold 5 days */
+      var moves = []; for (var j = i - 13; j <= i; j++) moves.push(Math.abs(closes[j] - closes[j - 1]) / closes[j - 1] * 100);
+      var riskPct = avg(moves);
+      var netPct = (exit / entry - 1) * 100 - fees;
+      trades.push({ at: ats && ats[i] ? String(ats[i]).slice(0, 10) : null, netPct: netPct, r: riskPct > 0 ? netPct / riskPct : null });
+      i += 6; /* non-overlapping */
+    }
+    if (!trades.length) return { n: 0, closes: closes.length, fees: fees };
+    var wins = trades.filter(function (t) { return t.netPct > 0; }).length;
+    return { n: trades.length, wins: wins, winRate: wins / trades.length * 100,
+      avgNetPct: avg(trades.map(function (t) { return t.netPct; })),
+      avgR: avg(trades.map(function (t) { return t.r; }).filter(function (r) { return r != null; })),
+      closes: closes.length, fees: fees, first: trades[0].at, last: trades[trades.length - 1].at };
+  }
+  function btTrendOf(series) {
+    series = (series || []).map(Number).filter(function (c) { return c > 0; });
+    if (series.length < 14) return null;
+    var a = avg(series.slice(-7)), b = avg(series.slice(-14));
+    return a > b ? "UP" : a < b ? "DOWN" : "FLAT";
+  }
+  function btMtf(hourly, daily) {
+    hourly = (hourly || []).map(Number).filter(function (c) { return c > 0; });
+    var buckets = [];
+    for (var i = hourly.length - 4; i >= 0 && buckets.length < 20; i -= 4) buckets.unshift(hourly[i + 3]);
+    return { h1: btTrendOf(hourly), h4: btTrendOf(buckets), d1: btTrendOf(daily) };
+  }
+  function btSqueeze(hourly, volumes, oiChg24) {
+    hourly = (hourly || []).map(Number).filter(function (c) { return c > 0; });
+    if (hourly.length < 60) return null;
+    var widths = [];
+    for (var i = 19; i < hourly.length; i++) {
+      var w = hourly.slice(i - 19, i + 1), mean = avg(w);
+      var sd = Math.sqrt(avg(w.map(function (c) { return (c - mean) * (c - mean); })));
+      widths.push(mean > 0 ? 4 * sd / mean * 100 : null);
+    }
+    widths = widths.filter(function (x) { return x != null; });
+    var curW = widths[widths.length - 1];
+    var pctile = widths.filter(function (x) { return x <= curW; }).length / widths.length * 100;
+    var moves = []; for (var j = 1; j < hourly.length; j++) moves.push(Math.abs(hourly[j] - hourly[j - 1]) / hourly[j - 1] * 100);
+    var atrRatio = avg(moves.slice(-14)) / avg(moves.slice(-70, -14));
+    var parts = [{ k: "BB width pctile " + num(pctile, 0), score: 100 - pctile },
+                 { k: "ATR ratio " + num(atrRatio, 2), score: clamp((1.2 - atrRatio) / 0.8 * 100, 0, 100) }];
+    var vols = (volumes || []).map(Number).filter(function (v) { return v > 0; });
+    if (vols.length >= 25) {
+      var prior = vols.slice(-25, -1).sort(function (a, b) { return a - b; });
+      var med = prior[Math.floor(prior.length / 2)], vr = med > 0 ? vols[vols.length - 1] / med : null;
+      if (vr != null) parts.push({ k: "volume x" + num(vr, 2), score: clamp(vr / 2 * 100, 0, 100) });
+    }
+    if (oiChg24 != null && isFinite(Number(oiChg24)))
+      parts.push({ k: "OI " + (oiChg24 >= 0 ? "+" : "") + num(oiChg24, 1) + "%", score: clamp(50 + Number(oiChg24) * 5, 0, 100) });
+    if (parts.length < 3) return null;
+    return { score: avg(parts.map(function (x) { return x.score; })), parts: parts };
+  }
+  function btSignalCross(prev, cur) {
+    /* Returns alert kinds newly crossed; prev missing = seed only, no alert. */
+    var out = [];
+    if (!prev || !cur) return out;
+    if (prev.fz != null && cur.fz != null && prev.fz < 2 && cur.fz >= 2) out.push("funding");
+    if (prev.rsi != null && cur.rsi != null && ((prev.rsi < 70 && cur.rsi >= 70) || (prev.rsi > 30 && cur.rsi <= 30))) out.push("rsi");
+    return out;
+  }
   function marketStatCellsHtml(f) {
     var t = f.t || {}, m = state.market || {};
     var fin = function (v) { return v != null && v !== "" && isFinite(Number(v)) ? Number(v) : null; };
@@ -12076,6 +12152,9 @@
     var lsC = pos ? lsOk(pos.lsCrowd) : null, lsT = pos ? lsOk(pos.lsTop) : null;
     var fg = ctx.fearGreed && repairFinite(ctx.fearGreed.value) && isFinite(Date.parse(ctx.fearGreed.at || "")) && Date.now() - Date.parse(ctx.fearGreed.at) <= 72 * 3600000 ? ctx.fearGreed : null;
     var vb = ctx.vsBtc && repairFinite(ctx.vsBtc.rs7) && repairFinite(ctx.vsBtc.beta) && isFinite(Date.parse(ctx.vsBtc.at || "")) && Date.now() - Date.parse(ctx.vsBtc.at) <= 72 * 3600000 ? ctx.vsBtc : null;
+    var bt = btCoreBacktest(state.closes, m.dailyMeta && m.dailyMeta.ats, state.settings.buyFeePct, state.settings.sellFeePct);
+    var mtf = btMtf(state.hourly, state.closes);
+    var sq = btSqueeze(state.hourly, state.hourlyVolumes, oiChg);
     return '<section class="mt-stats" aria-label="Market statistics">' +
       cell("24h (rolling)", pct(fin(m.change24h)), tonePct(fin(m.change24h)), "Rolling 24h change, same definition CoinGecko and Yahoo. GBP.", src) +
       cell("7d / 30d", pct(fin(m.change7d)) + " / " + pct(fin(m.change30d)), tonePct(fin(m.change7d)), "Rolling 7-day and 30-day change vs the close that long ago. GBP.", src) +
@@ -12088,6 +12167,10 @@
       cell("Liquidation clusters", "Unavailable", "mt-m", "Estimated liquidation clusters ahead of price are modelled by paid sites; no real free source publishes them, so none are invented here.", "No free source connected") +
       cell("Fear & Greed", fg == null ? "Unavailable" : num(fg.value, 0) + " " + fg.classification, fg == null ? "mt-m" : fg.value < 45 ? "mt-r" : fg.value > 55 ? "mt-g" : "mt-a", "Bitcoin sentiment index 0\u2013100 (volatility, momentum/volume, social, dominance, trends), updated daily" + (fg && fg.prevValue != null ? "; yesterday " + num(fg.prevValue, 0) : "") + ". Extreme fear/greed are contrarian readings for some traders. Context only.", fg ? "alternative.me \u00b7 dated " + esc(String(fg.at).slice(0, 10)) : "Fear & Greed unavailable") +
       cell("vs BTC", vb == null ? "Unavailable" : (vb.rs7 >= 0 ? "+" : "") + num(vb.rs7, 1) + "pp 7d", vb == null ? "mt-m" : vb.rs7 > 0 ? "mt-g" : vb.rs7 < 0 ? "mt-r" : "mt-a", vb == null ? "Relative strength vs BTC needs aligned same-currency daily closes (not shown for BTC itself)." : "Coin return minus BTC return: 7d " + (vb.rs7 >= 0 ? "+" : "") + num(vb.rs7, 1) + "pp, 30d " + (vb.rs30 >= 0 ? "+" : "") + num(vb.rs30, 1) + "pp. Beta " + num(vb.beta, 2) + " and correlation " + num(vb.corr, 2) + " from " + vb.n + " daily returns.", vb ? esc(vb.source) + " \u00b7 last close " + esc(String(vb.at).slice(0, 10)) : "vs BTC unavailable") +
+      cell("Gate backtest", bt == null ? "Unavailable" : bt.n === 0 ? "0 fires" : bt.n + " fires \u00b7 " + num(bt.winRate, 0) + "% win \u00b7 " + (bt.avgR >= 0 ? "+" : "") + num(bt.avgR, 2) + "R avg", bt == null || bt.n === 0 ? "mt-m" : bt.n < 10 ? "mt-a" : bt.avgR > 0 ? "mt-g" : "mt-r", bt == null ? "Needs 35+ retained daily closes." : "Core daily gates only (Tide up + daily RSI<70 + above MA20) replayed on " + bt.closes + " retained daily closes" + (bt.first ? ", signals " + bt.first + " to " + bt.last : "") + ". Signal at day close, enter next close, hold 5 days, non-overlapping, your fees " + num(bt.fees, 2) + "% round trip deducted, R vs prior-14d mean daily move. No lookahead. Hour/spot/session/ticket gates cannot be replayed historically, so this is not the full BUY verdict." + (bt.n > 0 && bt.n < 10 ? " Small sample \u2014 treat as weak evidence." : ""), src) +
+      cell("MTF alignment", mtf.h1 == null && mtf.h4 == null && mtf.d1 == null ? "Unavailable" : "1h " + (mtf.h1 || "\u2014") + " \u00b7 4h " + (mtf.h4 || "\u2014") + " \u00b7 1d " + (mtf.d1 || "\u2014"), mtf.h1 === "UP" && mtf.h4 === "UP" && mtf.d1 === "UP" ? "mt-g" : mtf.h1 === "DOWN" && mtf.h4 === "DOWN" && mtf.d1 === "DOWN" ? "mt-r" : "mt-a", "SMA7 vs SMA14 trend on hourly, 4-hour buckets of hourly closes, and daily closes. All up = aligned; mixed = clocks disagree. Context only.", src) +
+      cell("Squeeze", sq == null ? "Unavailable" : num(sq.score, 0) + "/100", sq == null ? "mt-m" : sq.score >= 65 ? "mt-a" : "mt-m", sq == null ? "Needs 60+ hourly closes plus volume or OI." : "Compression score from " + sq.parts.map(function (x) { return x.k; }).join(", ") + ". High = volatility compressed with participation building; direction is not predicted. Context only.", src) +
+      cell("Alerts", "WAIT\u2192BUY \u00b7 funding \u00b7 RSI", "mt-a", "In-app alerts on Scout refresh: verdict turning BUY, funding z crossing +2 (crowded long), daily RSI crossing 30/70. Phone notification uses your existing alert permission; nothing fires while the app is closed and no coin has refreshed.", "Scout alert settings") +
       cell("Heuristic score", t.composite == null ? "Unavailable" : num(t.composite, 0) + " \u00b7 context only", "mt-m", "Invented-weight composite. It did not separate good hours from bad in study, so it no longer blocks entries and is not a probability.", src) +
       '</section>';
   }
@@ -12960,8 +13043,10 @@
         '<div class="page-head"><div><h2>Updates</h2><p>Everything added to this journal. Newest first. Not a buy signal.</p></div>' +
         '<button class="btn secondary" type="button" data-page="settings">More</button></div>' +
         '<p class="muted">This list lives under More. Manual is still the how-to.' + (appVersion() ? ' You are on <b>' + esc(appVersion()) + '</b>.' : '') + '</p>' +
+        manualSec("27 Dec 2026 — Backtest + alerts (v13)",
+          "<p class=\"update-when\">Latest. Pack B: <b>core-gate backtest</b> on retained daily closes (signal at close, enter next close, hold 5 days, your fees deducted, no lookahead; hour/spot/session gates cannot be replayed so it is honestly not the full BUY), <b>MTF alignment</b> (1h / 4h / 1d trend), <b>squeeze score</b> (Bollinger width, ATR compression, volume, OI — direction not predicted), and <b>funding-z / RSI-cross alerts</b> beside the existing WAIT→BUY alert, in-app with your existing notification permission. Small samples are flagged. Context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Derivatives + sentiment (v12)",
-          "<p class=\"update-when\">Latest. Market gains a <b>derivatives + sentiment pack</b> from real free sources, every stat coloured and tappable with definition, source and age: <b>funding z-score</b> (how extreme vs its own history), <b>open interest with price</b> (new longs vs new shorts), <b>long/short crowd vs top traders</b> (OKX), <b>Fear &amp; Greed</b> (alternative.me, dated), and <b>vs BTC</b> relative strength, beta and correlation. <b>Liquidation clusters honestly show Unavailable</b> — paid sites model them and no real free source publishes them, so none are invented. Missing or stale = Unavailable, never 0. Context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
+          "<p class=\"update-when\">Previous pass. Market gains a <b>derivatives + sentiment pack</b> from real free sources, every stat coloured and tappable with definition, source and age: <b>funding z-score</b> (how extreme vs its own history), <b>open interest with price</b> (new longs vs new shorts), <b>long/short crowd vs top traders</b> (OKX), <b>Fear &amp; Greed</b> (alternative.me, dated), and <b>vs BTC</b> relative strength, beta and correlation. <b>Liquidation clusters honestly show Unavailable</b> — paid sites model them and no real free source publishes them, so none are invented. Missing or stale = Unavailable, never 0. Context only: no gate, verdict, sizing or fee rule changed.</p>", true) +
         manualSec("27 Dec 2026 — Connected: Scout + Market (v11)",
           "<p class=\"update-when\">Previous pass. Scout and Market are now <b>one coin, two views</b>: the same truth line on both tabs (coin, price, 24h, verdict, Climate, and Quote / Evidence / Climate ages with source), computed once from the same data so the tabs cannot drift. There is <b>one Climate meaning</b> — Scout's LOOK/WAIT is renamed <b>Scout bias</b>, and the Market Climate status (SUPPORTIVE / BALANCED / FRAGILE, or honestly <b>Unavailable</b> when that coin has no climate context) shows in Scout for the open and expanded coin. <b>Open Market \u203a</b> in Scout and <b>\u2190 Scout row</b> in Market jump between the same coin, highlighted. Refreshing anywhere — Scout, inspector or Market Fetch — writes through one path and updates both tabs. A <b>manual override is flagged in both tabs</b> with Fetch to reset, and switching coin or tab never loses or resurrects it silently. No gate, sizing, fee or missing-evidence rule changed.</p>", true) +
         manualSec("26 Dec 2026 — Market true stats + colours (v10)",
@@ -13822,6 +13907,22 @@
       if(r.verdict!=='BUY'){
         o.active.forEach(function(a){if(a.ticker===pair.ticker&&!a.goneAt&&!(a.kind==='turn'&&r.verdict==='TURN BUY'))a.goneAt=now;});
       }
+      /* BACKTEST-ALERTS-1: funding-z and RSI-cross alerts, seeded silently. */
+      try {
+        var posA = repairPositioning(book);
+        var curSig = { fz: posA && repairFinite(posA.fundingZ) ? posA.fundingZ : null,
+                       rsi: wilderRsi(book.closes || [], 14) };
+        o.sigLast = o.sigLast || {};
+        btSignalCross(o.sigLast[pair.ticker], curSig).forEach(function (kind) {
+          var tag = kind === "funding" ? "FUNDING" : "RSI";
+          var body = kind === "funding" ? "funding z " + num(curSig.fz, 1) + " \u2014 longs crowded" : "daily RSI " + num(curSig.rsi, 0) + " crossed " + (curSig.rsi >= 70 ? "70" : "30");
+          o.active = o.active.filter(function (a) { return !(a.ticker === pair.ticker && a.kind === "signal" && a.tag === tag); });
+          o.active.unshift({ ticker: pair.ticker, kind: "signal", tag: tag, body: body, price: r.price, at: now });
+          scoutNotify(pair.ticker + " " + tag + " alert", body + ". Context only, not a BUY.", pair.ticker);
+        });
+        o.active = o.active.slice(0, 8);
+        o.sigLast[pair.ticker] = curSig;
+      } catch (e2) {}
       scoutAlertSave(o);scoutAlertPaint();
     }catch(e){}
   }
@@ -13842,7 +13943,7 @@
   }
   function scoutAlertListHtml(){   /* ALERT-LINE-1: same items as before, now also used by the strip on other tabs */
     var o=scoutAlertLoad();
-    var list=o.active.map(function(a){if(a.kind==='turn')return teAlertItem(a);var t=new Date(a.at),hm=isFinite(t.getTime())?t.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
+    var list=o.active.map(function(a){if(a.kind==='turn')return teAlertItem(a);if(a.kind==='signal'){var st=new Date(a.at),shm=isFinite(st.getTime())?st.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';return '<div class="scout-alert"><span><b>'+esc(a.ticker)+'</b> <b class="go">'+esc(a.tag)+'</b> '+esc(a.body||'')+' \u00b7 '+shm+'</span><span class="scout-alert-acts"><span role="button" tabindex="0" aria-label="Dismiss" data-action="scout-alert-dismiss" data-ticker="'+esc(a.ticker)+'">\u00d7</span></span></div>';}var t=new Date(a.at),hm=isFinite(t.getTime())?t.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
       return '<div class="scout-alert'+(a.goneAt?' gone':'')+'"><span><b>'+esc(a.ticker)+'</b> '+(a.goneAt?'was BUY at '+scoutPx(a.price)+' ('+hm+') \u00b7 no longer':'<b class="go">BUY</b> '+scoutPx(a.price)+' \u00b7 '+hm+'<small>stop '+scoutPx(a.stop)+' \u00b7 target '+scoutPx(a.target)+'</small>'+nsOddsLine(a.ticker))+'</span>'+
         '<span class="scout-alert-acts">'+(a.goneAt?'':'<span role="button" tabindex="0" data-action="scout-alert-open" data-ticker="'+esc(a.ticker)+'">Open</span>')+'<span role="button" tabindex="0" aria-label="Dismiss" data-action="scout-alert-dismiss" data-ticker="'+esc(a.ticker)+'">\u00d7</span></span></div>';}).join('');
     return nsAlertItemsHtml()+tdAlertItemsHtml()+list;   // NOSTOP-ABCD-1 D · TIDE-WATCH-1
@@ -13883,8 +13984,8 @@
       pl.sort(function(x,y){return String(y.e.at).localeCompare(String(x.e.at));});
       pl.slice(0,4).forEach(function(x){out.push({k:'plan',t:x.p.t,key:'p:'+x.e.id,tag:'PLAN',rest:String(x.e.title||'').replace(x.p.t+': ','')});});
       tdLoad().active.forEach(function(a){out.push({k:'tide',t:a.ticker,gone:!!a.goneAt,key:'t:'+a.id,tag:'TIDE',rest:'turned UP after '+a.down+' days down \u00b7 '+scoutPx(a.price)});});
-      scoutAlertLoad().active.forEach(function(a){var turn=a.kind==='turn';out.push({k:turn?'turn':'buy',t:a.ticker,gone:!!a.goneAt,key:'b:'+a.ticker+':'+a.at,tag:turn?'TURN BUY':'BUY',
-        rest:scoutPx(a.price)+(a.stop>0&&a.target>0?' \u00b7 stop '+scoutPx(a.stop)+' \u00b7 target '+scoutPx(a.target):'')});});
+      scoutAlertLoad().active.forEach(function(a){var turn=a.kind==='turn',sig=a.kind==='signal';out.push({k:turn?'turn':sig?'signal':'buy',t:a.ticker,gone:!!a.goneAt,key:'b:'+a.ticker+':'+a.at,tag:turn?'TURN BUY':sig?a.tag:'BUY',
+        rest:sig?(a.body||''):scoutPx(a.price)+(a.stop>0&&a.target>0?' \u00b7 stop '+scoutPx(a.stop)+' \u00b7 target '+scoutPx(a.target):'')});});
     }catch(e){}
     return out;
   }
